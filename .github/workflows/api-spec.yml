@@ -1,0 +1,41 @@
+# Checks the Admin API OpenAPI spec (docs/api/kyorux-admin-api.yaml): the
+# committed file matches its inputs and is valid OpenAPI. Lightweight on purpose:
+# image.yml and specs.yml ignore docs/**, and a Bazel build is not needed here.
+# Documented paths are compared with a running Kyorux in kyorux/test/smoke.sh.
+name: api-spec
+
+on:
+  pull_request:
+    paths:
+      - docs/api/**
+      - tools/api/**
+      - kong/api/**
+      - .github/workflows/api-spec.yml
+  push:
+    branches: [main]
+    paths:
+      - docs/api/**
+      - tools/api/**
+      - kong/api/**
+      - .github/workflows/api-spec.yml
+
+permissions:
+  contents: read
+
+jobs:
+  api-spec:
+    # self-hosted while GitHub-hosted minutes are not available
+    runs-on: ${{ vars.KYORUX_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "kyorux-x64"]') || 'ubuntu-24.04' }}
+    # Python from an image, run with `docker run` on the checkout: the AWS
+    # runner host is Amazon Linux 2023, with no prebuilt Python for setup-python.
+    env:
+      PY_IMAGE: python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Unit tests, generated spec up to date, valid OpenAPI
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src "$PY_IMAGE" sh -ec '
+            pip install -q --no-cache-dir --root-user-action=ignore PyYAML==6.0.3 openapi-spec-validator==0.9.0
+            python3 -m unittest discover -s tools/api/tests -v
+            python3 tools/api/build_spec.py --check
+            openapi-spec-validator docs/api/kyorux-admin-api.yaml'

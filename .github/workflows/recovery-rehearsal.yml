@@ -1,0 +1,94 @@
+name: Candidate recovery rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Full source commit of the candidate image
+        required: true
+        type: string
+      index_digest:
+        description: SHA-256 digest of the candidate OCI index
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  rehearsal:
+    name: Recovery rehearsal (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            source38: sha256:fe16fd2e42e826f5e7c08803ec31f7aada79317de299c7f39d3736eed2c1db43
+            source39: sha256:18d9e718c3c261ee03fa914ae0895868b3b19d9c645958cff2da8d64acd409a7
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            source38: sha256:8387236eb9a0f561949236ea73904985b5f0c4304d2b939414cde45d914bcc4b
+            source39: sha256:cea32d4678607a46cd74cb82af48a1fa5e49eb3cfaf4eb20b600be8699b78b60
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    env:
+      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      INDEX_DIGEST: ${{ inputs.index_digest }}
+      PLATFORM: ${{ matrix.arch }}
+      IMAGE: ghcr.io/${{ github.repository }}
+      SOURCE38: docker.io/library/kong@${{ matrix.source38 }}
+      SOURCE39: docker.io/library/kong@${{ matrix.source39 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify the immutable candidate and run each recovery case
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$INDEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          test "$(docker version --format '{{.Server.Arch}}')" = "$PLATFORM"
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rmdir "$DOCKER_CONFIG" 2>/dev/null || true' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+          export REHEARSAL_RESULTS="$RUNNER_TEMP/raw-recovery"
+          evidence="$RUNNER_TEMP/recovery-evidence"
+          mkdir -p "$REHEARSAL_RESULTS" "$evidence"
+          git rev-parse HEAD > "$evidence/harness-sha"
+          docker buildx imagetools inspect "$IMAGE@$INDEX_DIGEST" --raw > "$evidence/index.json"
+          test "sha256:$(sha256sum "$evidence/index.json" | cut -d' ' -f1)" = "$INDEX_DIGEST"
+          jq -e '([.manifests[].platform | [.os,.architecture]] | sort) == [["linux","amd64"],["linux","arm64"]]' "$evidence/index.json" >/dev/null
+          digest="$(jq -er --arg arch "$PLATFORM" '.manifests[] | select(.platform.architecture == $arch) | .digest' "$evidence/index.json")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          target="$IMAGE@$digest"
+          docker pull "$target"
+          test "$(docker image inspect "$target" --format '{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.version"}} {{index .Config.Labels "io.kyorux.build-cache"}}')" = "$PLATFORM $CANDIDATE_SHA $(python3 kyorux/dev/release-version.py) isolated"
+
+          harness=kyorux/test/upgrade-rehearsal/rehearsal.sh
+          for patch in 3.8.0 3.9.4; do
+            source="$SOURCE38"
+            if [ "$patch" = 3.9.4 ]; then source="$SOURCE39"; fi
+            for mode in postgres dbless; do
+              row="$patch-$mode-$PLATFORM"
+              cmd=(bash "$harness" --source "$source" --target "$target" --mode "$mode")
+              printf '%s\n' "${cmd[*]}" > "$evidence/$row.command"
+              "${cmd[@]}" | tee "$evidence/$row.log"
+              report="$(sed -n 's/^report: //p' "$evidence/$row.log")"
+              test -s "$report"
+              cp "$report" "$evidence/$row.md"
+            done
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: recovery-evidence-${{ matrix.arch }}
+          path: ${{ runner.temp }}/recovery-evidence/
+          if-no-files-found: error
+          retention-days: 14

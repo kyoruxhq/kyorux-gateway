@@ -1,0 +1,29 @@
+Kyorux API Gateway
+
+This product is a derivative work of Kong Gateway
+(https://github.com/Kong/kong), Copyright Kong Inc., licensed under the
+Apache License, Version 2.0. The full license text is in LICENSE.
+
+It is based on Kong Gateway 3.9.4. Modifications made by the Kyorux authors
+are listed in CHANGELOG-KYORUX.md, and modified source locations are marked
+with "Kyorux:" comments.
+
+Kyorux is not affiliated with, sponsored or endorsed by Kong Inc.
+"Kong" is a trademark of Kong Inc.
+
+Third-party components shipped in binary packages and container images are
+listed in the SBOM attached to each published artifact.
+
+Binary packages and container images ship the following Apache-2.0
+library, used by the GCP vault:
+
+lua-resty-jwt (https://github.com/cdbattags/lua-resty-jwt), whose NOTICE
+reads:
+
+  lua-resty-jwt
+  =============
+  Copyright (c) 2015-2019 lua-resty-jwt contributors
+
+  *lua-resty-jwt contributors listed at <https://github.com/cdbattags/lua-resty-jwt/graphs/contributors>*
+
+  lua-resty-jwt is distributed under the Apache-2.0 License.

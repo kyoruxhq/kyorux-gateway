@@ -1,0 +1,14 @@
+--- a/lualib/resty/events/worker.lua	2026-11-19 20:20:00.913757604 +0100
++++ b/lualib/resty/events/worker.lua	2026-11-19 20:20:00.927706404 +0100
+@@ -181,6 +181,11 @@
+                 log(ERR, "failed to store event: ", err, ". data is: ",
+                          cjson_encode(event_data))
+             end
++            -- Kyorux (#58): let the application recover from the lost event
++            local on_dropped = self._opts.on_dropped
++            if on_dropped then
++                pcall(on_dropped, err)
++            end
+             goto continue
+         end
+ 

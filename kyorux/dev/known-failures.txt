@@ -1,0 +1,3 @@
+# Known spec failures for .github/workflows/specs.yml.
+# One test description per line as printed by Busted. Prefix optional entries
+# with "? ". Explain each group and link an owner or issue above its entries.

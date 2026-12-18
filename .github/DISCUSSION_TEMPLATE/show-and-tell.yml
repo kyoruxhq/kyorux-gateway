@@ -1,0 +1,21 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## Migration stories
+
+        Share what you learned while testing a move from Kong Gateway OSS to Kyorux.
+  - type: textarea
+    id: setup
+    attributes:
+      label: What was your setup?
+      description: Include the Kong Gateway OSS and Kyorux versions, deployment mode, and any plugins or tools that mattered.
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: How did the migration go?
+      description: Share what worked, what surprised you, and what you would do differently. Redact secrets and sensitive details.
+    validations:
+      required: true

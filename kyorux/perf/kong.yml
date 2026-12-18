@@ -1,0 +1,619 @@
+_format_version: "3.0"
+services:
+- name: mock
+  url: http://upstream:80
+  routes:
+  - {name: open, paths: [/open]}
+  - name: key
+    paths: [/key]
+    plugins:
+    - {name: key-auth}
+  - name: full
+    paths: [/full]
+    plugins:
+    - {name: key-auth}
+    - {name: rate-limiting, config: {second: 1000000, policy: local}}
+    - {name: request-transformer, config: {add: {headers: ["x-bench:1"]}}}
+    - {name: response-transformer, config: {add: {headers: ["x-gw:bench"]}}}
+    - {name: correlation-id}
+consumers:
+- username: user00000
+  keyauth_credentials:
+  - key: bench-key-00000-0123456789abcdef
+- username: user00001
+  keyauth_credentials:
+  - key: bench-key-00001-0123456789abcdef
+- username: user00002
+  keyauth_credentials:
+  - key: bench-key-00002-0123456789abcdef
+- username: user00003
+  keyauth_credentials:
+  - key: bench-key-00003-0123456789abcdef
+- username: user00004
+  keyauth_credentials:
+  - key: bench-key-00004-0123456789abcdef
+- username: user00005
+  keyauth_credentials:
+  - key: bench-key-00005-0123456789abcdef
+- username: user00006
+  keyauth_credentials:
+  - key: bench-key-00006-0123456789abcdef
+- username: user00007
+  keyauth_credentials:
+  - key: bench-key-00007-0123456789abcdef
+- username: user00008
+  keyauth_credentials:
+  - key: bench-key-00008-0123456789abcdef
+- username: user00009
+  keyauth_credentials:
+  - key: bench-key-00009-0123456789abcdef
+- username: user00010
+  keyauth_credentials:
+  - key: bench-key-00010-0123456789abcdef
+- username: user00011
+  keyauth_credentials:
+  - key: bench-key-00011-0123456789abcdef
+- username: user00012
+  keyauth_credentials:
+  - key: bench-key-00012-0123456789abcdef
+- username: user00013
+  keyauth_credentials:
+  - key: bench-key-00013-0123456789abcdef
+- username: user00014
+  keyauth_credentials:
+  - key: bench-key-00014-0123456789abcdef
+- username: user00015
+  keyauth_credentials:
+  - key: bench-key-00015-0123456789abcdef
+- username: user00016
+  keyauth_credentials:
+  - key: bench-key-00016-0123456789abcdef
+- username: user00017
+  keyauth_credentials:
+  - key: bench-key-00017-0123456789abcdef
+- username: user00018
+  keyauth_credentials:
+  - key: bench-key-00018-0123456789abcdef
+- username: user00019
+  keyauth_credentials:
+  - key: bench-key-00019-0123456789abcdef
+- username: user00020
+  keyauth_credentials:
+  - key: bench-key-00020-0123456789abcdef
+- username: user00021
+  keyauth_credentials:
+  - key: bench-key-00021-0123456789abcdef
+- username: user00022
+  keyauth_credentials:
+  - key: bench-key-00022-0123456789abcdef
+- username: user00023
+  keyauth_credentials:
+  - key: bench-key-00023-0123456789abcdef
+- username: user00024
+  keyauth_credentials:
+  - key: bench-key-00024-0123456789abcdef
+- username: user00025
+  keyauth_credentials:
+  - key: bench-key-00025-0123456789abcdef
+- username: user00026
+  keyauth_credentials:
+  - key: bench-key-00026-0123456789abcdef
+- username: user00027
+  keyauth_credentials:
+  - key: bench-key-00027-0123456789abcdef
+- username: user00028
+  keyauth_credentials:
+  - key: bench-key-00028-0123456789abcdef
+- username: user00029
+  keyauth_credentials:
+  - key: bench-key-00029-0123456789abcdef
+- username: user00030
+  keyauth_credentials:
+  - key: bench-key-00030-0123456789abcdef
+- username: user00031
+  keyauth_credentials:
+  - key: bench-key-00031-0123456789abcdef
+- username: user00032
+  keyauth_credentials:
+  - key: bench-key-00032-0123456789abcdef
+- username: user00033
+  keyauth_credentials:
+  - key: bench-key-00033-0123456789abcdef
+- username: user00034
+  keyauth_credentials:
+  - key: bench-key-00034-0123456789abcdef
+- username: user00035
+  keyauth_credentials:
+  - key: bench-key-00035-0123456789abcdef
+- username: user00036
+  keyauth_credentials:
+  - key: bench-key-00036-0123456789abcdef
+- username: user00037
+  keyauth_credentials:
+  - key: bench-key-00037-0123456789abcdef
+- username: user00038
+  keyauth_credentials:
+  - key: bench-key-00038-0123456789abcdef
+- username: user00039
+  keyauth_credentials:
+  - key: bench-key-00039-0123456789abcdef
+- username: user00040
+  keyauth_credentials:
+  - key: bench-key-00040-0123456789abcdef
+- username: user00041
+  keyauth_credentials:
+  - key: bench-key-00041-0123456789abcdef
+- username: user00042
+  keyauth_credentials:
+  - key: bench-key-00042-0123456789abcdef
+- username: user00043
+  keyauth_credentials:
+  - key: bench-key-00043-0123456789abcdef
+- username: user00044
+  keyauth_credentials:
+  - key: bench-key-00044-0123456789abcdef
+- username: user00045
+  keyauth_credentials:
+  - key: bench-key-00045-0123456789abcdef
+- username: user00046
+  keyauth_credentials:
+  - key: bench-key-00046-0123456789abcdef
+- username: user00047
+  keyauth_credentials:
+  - key: bench-key-00047-0123456789abcdef
+- username: user00048
+  keyauth_credentials:
+  - key: bench-key-00048-0123456789abcdef
+- username: user00049
+  keyauth_credentials:
+  - key: bench-key-00049-0123456789abcdef
+- username: user00050
+  keyauth_credentials:
+  - key: bench-key-00050-0123456789abcdef
+- username: user00051
+  keyauth_credentials:
+  - key: bench-key-00051-0123456789abcdef
+- username: user00052
+  keyauth_credentials:
+  - key: bench-key-00052-0123456789abcdef
+- username: user00053
+  keyauth_credentials:
+  - key: bench-key-00053-0123456789abcdef
+- username: user00054
+  keyauth_credentials:
+  - key: bench-key-00054-0123456789abcdef
+- username: user00055
+  keyauth_credentials:
+  - key: bench-key-00055-0123456789abcdef
+- username: user00056
+  keyauth_credentials:
+  - key: bench-key-00056-0123456789abcdef
+- username: user00057
+  keyauth_credentials:
+  - key: bench-key-00057-0123456789abcdef
+- username: user00058
+  keyauth_credentials:
+  - key: bench-key-00058-0123456789abcdef
+- username: user00059
+  keyauth_credentials:
+  - key: bench-key-00059-0123456789abcdef
+- username: user00060
+  keyauth_credentials:
+  - key: bench-key-00060-0123456789abcdef
+- username: user00061
+  keyauth_credentials:
+  - key: bench-key-00061-0123456789abcdef
+- username: user00062
+  keyauth_credentials:
+  - key: bench-key-00062-0123456789abcdef
+- username: user00063
+  keyauth_credentials:
+  - key: bench-key-00063-0123456789abcdef
+- username: user00064
+  keyauth_credentials:
+  - key: bench-key-00064-0123456789abcdef
+- username: user00065
+  keyauth_credentials:
+  - key: bench-key-00065-0123456789abcdef
+- username: user00066
+  keyauth_credentials:
+  - key: bench-key-00066-0123456789abcdef
+- username: user00067
+  keyauth_credentials:
+  - key: bench-key-00067-0123456789abcdef
+- username: user00068
+  keyauth_credentials:
+  - key: bench-key-00068-0123456789abcdef
+- username: user00069
+  keyauth_credentials:
+  - key: bench-key-00069-0123456789abcdef
+- username: user00070
+  keyauth_credentials:
+  - key: bench-key-00070-0123456789abcdef
+- username: user00071
+  keyauth_credentials:
+  - key: bench-key-00071-0123456789abcdef
+- username: user00072
+  keyauth_credentials:
+  - key: bench-key-00072-0123456789abcdef
+- username: user00073
+  keyauth_credentials:
+  - key: bench-key-00073-0123456789abcdef
+- username: user00074
+  keyauth_credentials:
+  - key: bench-key-00074-0123456789abcdef
+- username: user00075
+  keyauth_credentials:
+  - key: bench-key-00075-0123456789abcdef
+- username: user00076
+  keyauth_credentials:
+  - key: bench-key-00076-0123456789abcdef
+- username: user00077
+  keyauth_credentials:
+  - key: bench-key-00077-0123456789abcdef
+- username: user00078
+  keyauth_credentials:
+  - key: bench-key-00078-0123456789abcdef
+- username: user00079
+  keyauth_credentials:
+  - key: bench-key-00079-0123456789abcdef
+- username: user00080
+  keyauth_credentials:
+  - key: bench-key-00080-0123456789abcdef
+- username: user00081
+  keyauth_credentials:
+  - key: bench-key-00081-0123456789abcdef
+- username: user00082
+  keyauth_credentials:
+  - key: bench-key-00082-0123456789abcdef
+- username: user00083
+  keyauth_credentials:
+  - key: bench-key-00083-0123456789abcdef
+- username: user00084
+  keyauth_credentials:
+  - key: bench-key-00084-0123456789abcdef
+- username: user00085
+  keyauth_credentials:
+  - key: bench-key-00085-0123456789abcdef
+- username: user00086
+  keyauth_credentials:
+  - key: bench-key-00086-0123456789abcdef
+- username: user00087
+  keyauth_credentials:
+  - key: bench-key-00087-0123456789abcdef
+- username: user00088
+  keyauth_credentials:
+  - key: bench-key-00088-0123456789abcdef
+- username: user00089
+  keyauth_credentials:
+  - key: bench-key-00089-0123456789abcdef
+- username: user00090
+  keyauth_credentials:
+  - key: bench-key-00090-0123456789abcdef
+- username: user00091
+  keyauth_credentials:
+  - key: bench-key-00091-0123456789abcdef
+- username: user00092
+  keyauth_credentials:
+  - key: bench-key-00092-0123456789abcdef
+- username: user00093
+  keyauth_credentials:
+  - key: bench-key-00093-0123456789abcdef
+- username: user00094
+  keyauth_credentials:
+  - key: bench-key-00094-0123456789abcdef
+- username: user00095
+  keyauth_credentials:
+  - key: bench-key-00095-0123456789abcdef
+- username: user00096
+  keyauth_credentials:
+  - key: bench-key-00096-0123456789abcdef
+- username: user00097
+  keyauth_credentials:
+  - key: bench-key-00097-0123456789abcdef
+- username: user00098
+  keyauth_credentials:
+  - key: bench-key-00098-0123456789abcdef
+- username: user00099
+  keyauth_credentials:
+  - key: bench-key-00099-0123456789abcdef
+- username: user00100
+  keyauth_credentials:
+  - key: bench-key-00100-0123456789abcdef
+- username: user00101
+  keyauth_credentials:
+  - key: bench-key-00101-0123456789abcdef
+- username: user00102
+  keyauth_credentials:
+  - key: bench-key-00102-0123456789abcdef
+- username: user00103
+  keyauth_credentials:
+  - key: bench-key-00103-0123456789abcdef
+- username: user00104
+  keyauth_credentials:
+  - key: bench-key-00104-0123456789abcdef
+- username: user00105
+  keyauth_credentials:
+  - key: bench-key-00105-0123456789abcdef
+- username: user00106
+  keyauth_credentials:
+  - key: bench-key-00106-0123456789abcdef
+- username: user00107
+  keyauth_credentials:
+  - key: bench-key-00107-0123456789abcdef
+- username: user00108
+  keyauth_credentials:
+  - key: bench-key-00108-0123456789abcdef
+- username: user00109
+  keyauth_credentials:
+  - key: bench-key-00109-0123456789abcdef
+- username: user00110
+  keyauth_credentials:
+  - key: bench-key-00110-0123456789abcdef
+- username: user00111
+  keyauth_credentials:
+  - key: bench-key-00111-0123456789abcdef
+- username: user00112
+  keyauth_credentials:
+  - key: bench-key-00112-0123456789abcdef
+- username: user00113
+  keyauth_credentials:
+  - key: bench-key-00113-0123456789abcdef
+- username: user00114
+  keyauth_credentials:
+  - key: bench-key-00114-0123456789abcdef
+- username: user00115
+  keyauth_credentials:
+  - key: bench-key-00115-0123456789abcdef
+- username: user00116
+  keyauth_credentials:
+  - key: bench-key-00116-0123456789abcdef
+- username: user00117
+  keyauth_credentials:
+  - key: bench-key-00117-0123456789abcdef
+- username: user00118
+  keyauth_credentials:
+  - key: bench-key-00118-0123456789abcdef
+- username: user00119
+  keyauth_credentials:
+  - key: bench-key-00119-0123456789abcdef
+- username: user00120
+  keyauth_credentials:
+  - key: bench-key-00120-0123456789abcdef
+- username: user00121
+  keyauth_credentials:
+  - key: bench-key-00121-0123456789abcdef
+- username: user00122
+  keyauth_credentials:
+  - key: bench-key-00122-0123456789abcdef
+- username: user00123
+  keyauth_credentials:
+  - key: bench-key-00123-0123456789abcdef
+- username: user00124
+  keyauth_credentials:
+  - key: bench-key-00124-0123456789abcdef
+- username: user00125
+  keyauth_credentials:
+  - key: bench-key-00125-0123456789abcdef
+- username: user00126
+  keyauth_credentials:
+  - key: bench-key-00126-0123456789abcdef
+- username: user00127
+  keyauth_credentials:
+  - key: bench-key-00127-0123456789abcdef
+- username: user00128
+  keyauth_credentials:
+  - key: bench-key-00128-0123456789abcdef
+- username: user00129
+  keyauth_credentials:
+  - key: bench-key-00129-0123456789abcdef
+- username: user00130
+  keyauth_credentials:
+  - key: bench-key-00130-0123456789abcdef
+- username: user00131
+  keyauth_credentials:
+  - key: bench-key-00131-0123456789abcdef
+- username: user00132
+  keyauth_credentials:
+  - key: bench-key-00132-0123456789abcdef
+- username: user00133
+  keyauth_credentials:
+  - key: bench-key-00133-0123456789abcdef
+- username: user00134
+  keyauth_credentials:
+  - key: bench-key-00134-0123456789abcdef
+- username: user00135
+  keyauth_credentials:
+  - key: bench-key-00135-0123456789abcdef
+- username: user00136
+  keyauth_credentials:
+  - key: bench-key-00136-0123456789abcdef
+- username: user00137
+  keyauth_credentials:
+  - key: bench-key-00137-0123456789abcdef
+- username: user00138
+  keyauth_credentials:
+  - key: bench-key-00138-0123456789abcdef
+- username: user00139
+  keyauth_credentials:
+  - key: bench-key-00139-0123456789abcdef
+- username: user00140
+  keyauth_credentials:
+  - key: bench-key-00140-0123456789abcdef
+- username: user00141
+  keyauth_credentials:
+  - key: bench-key-00141-0123456789abcdef
+- username: user00142
+  keyauth_credentials:
+  - key: bench-key-00142-0123456789abcdef
+- username: user00143
+  keyauth_credentials:
+  - key: bench-key-00143-0123456789abcdef
+- username: user00144
+  keyauth_credentials:
+  - key: bench-key-00144-0123456789abcdef
+- username: user00145
+  keyauth_credentials:
+  - key: bench-key-00145-0123456789abcdef
+- username: user00146
+  keyauth_credentials:
+  - key: bench-key-00146-0123456789abcdef
+- username: user00147
+  keyauth_credentials:
+  - key: bench-key-00147-0123456789abcdef
+- username: user00148
+  keyauth_credentials:
+  - key: bench-key-00148-0123456789abcdef
+- username: user00149
+  keyauth_credentials:
+  - key: bench-key-00149-0123456789abcdef
+- username: user00150
+  keyauth_credentials:
+  - key: bench-key-00150-0123456789abcdef
+- username: user00151
+  keyauth_credentials:
+  - key: bench-key-00151-0123456789abcdef
+- username: user00152
+  keyauth_credentials:
+  - key: bench-key-00152-0123456789abcdef
+- username: user00153
+  keyauth_credentials:
+  - key: bench-key-00153-0123456789abcdef
+- username: user00154
+  keyauth_credentials:
+  - key: bench-key-00154-0123456789abcdef
+- username: user00155
+  keyauth_credentials:
+  - key: bench-key-00155-0123456789abcdef
+- username: user00156
+  keyauth_credentials:
+  - key: bench-key-00156-0123456789abcdef
+- username: user00157
+  keyauth_credentials:
+  - key: bench-key-00157-0123456789abcdef
+- username: user00158
+  keyauth_credentials:
+  - key: bench-key-00158-0123456789abcdef
+- username: user00159
+  keyauth_credentials:
+  - key: bench-key-00159-0123456789abcdef
+- username: user00160
+  keyauth_credentials:
+  - key: bench-key-00160-0123456789abcdef
+- username: user00161
+  keyauth_credentials:
+  - key: bench-key-00161-0123456789abcdef
+- username: user00162
+  keyauth_credentials:
+  - key: bench-key-00162-0123456789abcdef
+- username: user00163
+  keyauth_credentials:
+  - key: bench-key-00163-0123456789abcdef
+- username: user00164
+  keyauth_credentials:
+  - key: bench-key-00164-0123456789abcdef
+- username: user00165
+  keyauth_credentials:
+  - key: bench-key-00165-0123456789abcdef
+- username: user00166
+  keyauth_credentials:
+  - key: bench-key-00166-0123456789abcdef
+- username: user00167
+  keyauth_credentials:
+  - key: bench-key-00167-0123456789abcdef
+- username: user00168
+  keyauth_credentials:
+  - key: bench-key-00168-0123456789abcdef
+- username: user00169
+  keyauth_credentials:
+  - key: bench-key-00169-0123456789abcdef
+- username: user00170
+  keyauth_credentials:
+  - key: bench-key-00170-0123456789abcdef
+- username: user00171
+  keyauth_credentials:
+  - key: bench-key-00171-0123456789abcdef
+- username: user00172
+  keyauth_credentials:
+  - key: bench-key-00172-0123456789abcdef
+- username: user00173
+  keyauth_credentials:
+  - key: bench-key-00173-0123456789abcdef
+- username: user00174
+  keyauth_credentials:
+  - key: bench-key-00174-0123456789abcdef
+- username: user00175
+  keyauth_credentials:
+  - key: bench-key-00175-0123456789abcdef
+- username: user00176
+  keyauth_credentials:
+  - key: bench-key-00176-0123456789abcdef
+- username: user00177
+  keyauth_credentials:
+  - key: bench-key-00177-0123456789abcdef
+- username: user00178
+  keyauth_credentials:
+  - key: bench-key-00178-0123456789abcdef
+- username: user00179
+  keyauth_credentials:
+  - key: bench-key-00179-0123456789abcdef
+- username: user00180
+  keyauth_credentials:
+  - key: bench-key-00180-0123456789abcdef
+- username: user00181
+  keyauth_credentials:
+  - key: bench-key-00181-0123456789abcdef
+- username: user00182
+  keyauth_credentials:
+  - key: bench-key-00182-0123456789abcdef
+- username: user00183
+  keyauth_credentials:
+  - key: bench-key-00183-0123456789abcdef
+- username: user00184
+  keyauth_credentials:
+  - key: bench-key-00184-0123456789abcdef
+- username: user00185
+  keyauth_credentials:
+  - key: bench-key-00185-0123456789abcdef
+- username: user00186
+  keyauth_credentials:
+  - key: bench-key-00186-0123456789abcdef
+- username: user00187
+  keyauth_credentials:
+  - key: bench-key-00187-0123456789abcdef
+- username: user00188
+  keyauth_credentials:
+  - key: bench-key-00188-0123456789abcdef
+- username: user00189
+  keyauth_credentials:
+  - key: bench-key-00189-0123456789abcdef
+- username: user00190
+  keyauth_credentials:
+  - key: bench-key-00190-0123456789abcdef
+- username: user00191
+  keyauth_credentials:
+  - key: bench-key-00191-0123456789abcdef
+- username: user00192
+  keyauth_credentials:
+  - key: bench-key-00192-0123456789abcdef
+- username: user00193
+  keyauth_credentials:
+  - key: bench-key-00193-0123456789abcdef
+- username: user00194
+  keyauth_credentials:
+  - key: bench-key-00194-0123456789abcdef
+- username: user00195
+  keyauth_credentials:
+  - key: bench-key-00195-0123456789abcdef
+- username: user00196
+  keyauth_credentials:
+  - key: bench-key-00196-0123456789abcdef
+- username: user00197
+  keyauth_credentials:
+  - key: bench-key-00197-0123456789abcdef
+- username: user00198
+  keyauth_credentials:
+  - key: bench-key-00198-0123456789abcdef
+- username: user00199
+  keyauth_credentials:
+  - key: bench-key-00199-0123456789abcdef

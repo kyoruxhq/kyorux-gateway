@@ -1,0 +1,10 @@
+_format_version: "3.0"
+services:
+- name: echo
+  url: http://127.0.0.1:8001/status
+  routes:
+  - name: go
+    paths: [/go]
+    plugins:
+    - name: go-hello
+      config: {message: hi}

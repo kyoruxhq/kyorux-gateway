@@ -1,0 +1,61 @@
+# Gateway host of the two-host benchmark (see README.md). Everything uses host
+# networking so Docker's NAT never sits in front of the gateway. Each gateway
+# listens on its own ports, has its own database and is pinned to ONE core
+# (GW_CPUS) with one nginx worker. The mock upstream and `wrk` live on the
+# other host: UPSTREAM_IP points to it.
+x-gw-env: &gw-env
+  KONG_DATABASE: postgres
+  KONG_PG_HOST: 127.0.0.1
+  KONG_PG_USER: kong
+  KONG_PG_PASSWORD: kong
+  KONG_NGINX_WORKER_PROCESSES: "1"
+  KONG_PROXY_ACCESS_LOG: "off"
+  KONG_ADMIN_ACCESS_LOG: "off"
+  KONG_LOG_LEVEL: warn
+  KONG_ANONYMOUS_REPORTS: "off"
+  # Same config on every gateway (Kyorux already defaults to this; Kong does not).
+  KONG_HEADERS: "off"
+  KONG_ADMIN_GUI_LISTEN: "off"   # Kong Manager ports would clash on the host network
+
+x-gw: &gw
+  network_mode: host
+  ulimits: {nofile: 1048576}
+  cpuset: "${GW_CPUS:-2}"
+  extra_hosts: ["upstream:${UPSTREAM_IP}", "redis:127.0.0.1"]
+  depends_on: {postgres: {condition: service_healthy}}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    network_mode: host
+    command: ["postgres", "-c", "max_connections=400"]
+    environment: {POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres}
+    volumes: ["./initdb.sql:/docker-entrypoint-initdb.d/initdb.sql:ro"]
+    cpuset: "${DB_CPUS:-3}"
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "postgres"], interval: 2s, retries: 30}
+  redis:
+    image: redis:7-alpine
+    network_mode: host
+    cpuset: "${DB_CPUS:-3}"
+  kong394:
+    <<: *gw
+    image: ${KONG394_IMAGE:-kong:3.9.4}
+    environment: {<<: *gw-env, KONG_PG_DATABASE: kong394, KONG_PROXY_LISTEN: "0.0.0.0:8100", KONG_ADMIN_LISTEN: "127.0.0.1:8101"}
+  kong395:
+    <<: *gw
+    image: ${KONG395_IMAGE:-kong:3.9.5}
+    environment: {<<: *gw-env, KONG_PG_DATABASE: kong395, KONG_PROXY_LISTEN: "0.0.0.0:8200", KONG_ADMIN_LISTEN: "127.0.0.1:8201"}
+  kyorux:
+    <<: *gw
+    image: ${KYORUX_IMAGE:?set KYORUX_IMAGE}
+    environment: {<<: *gw-env, KONG_PG_DATABASE: kyorux, KONG_PROXY_LISTEN: "0.0.0.0:8300", KONG_ADMIN_LISTEN: "127.0.0.1:8301"}
+  kyorux-enc:
+    <<: *gw
+    image: ${KYORUX_IMAGE:?set KYORUX_IMAGE}
+    environment:
+      <<: *gw-env
+      KONG_PG_DATABASE: kyoruxenc
+      KONG_PROXY_LISTEN: "0.0.0.0:8400"
+      KONG_ADMIN_LISTEN: "127.0.0.1:8401"
+      KONG_KYORUX_CREDENTIAL_ENCRYPTION: "on"
+      KONG_KYORUX_CREDENTIAL_ENCRYPTION_KEY: "${ENC_KEY:?set ENC_KEY}"

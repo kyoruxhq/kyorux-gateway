@@ -1,0 +1,55 @@
+ingress:
+  # Set both flags at this level so Helm disables the nested dependency.
+  controller:
+    postgresql:
+      enabled: false
+  gateway:
+    postgresql:
+      enabled: false
+    image:
+      repository: ghcr.io/kyoruxhq/kyorux-gateway
+      # Keep in sync with appVersion. Kong ingress 0.24.0 uses a literal tag.
+      tag: "1.0.0"
+      effectiveSemver: "3.9.4"
+    admin:
+      type: ClusterIP
+      http:
+        enabled: false
+      ingress:
+        enabled: false
+    manager:
+      enabled: false
+    env:
+      kyorux_admin_audit_log: /dev/stdout
+
+kyui:
+  enabled: false
+  image:
+    repository: ghcr.io/kyoruxhq/kyui
+    tag: ""
+    pullSecrets: []
+  existingSecret: ""
+  bootstrapAdminEmail: ""
+  cookieSecure: true
+  admin:
+    url: ""
+    tlsInsecure: false
+    caSecret: ""
+  database:
+    existingSecret: ""
+    key: url
+  postgresql:
+    # Demo only. Data is lost when the database Pod is replaced.
+    enabled: false
+  ingress:
+    enabled: false
+    className: kong
+    host: ""
+    tlsSecret: ""
+    annotations: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi

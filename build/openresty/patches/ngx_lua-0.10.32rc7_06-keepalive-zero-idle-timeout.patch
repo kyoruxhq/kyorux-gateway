@@ -1,0 +1,20 @@
+Kyorux: preserve Kong 3.9 semantics for a zero upstream keepalive idle
+timeout. It disables the idle timer, including on a reused connection.
+
+diff --git a/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c b/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c
+--- a/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c
++++ b/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c
+@@ -705,7 +705,12 @@
+             pc->connection = NULL;
+ 
+             c->read->delayed = 0;
+-            ngx_add_timer(c->read, bp->keepalive_timeout);
++            if (bp->keepalive_timeout) {
++                ngx_add_timer(c->read, bp->keepalive_timeout);
++
++            } else if (c->read->timer_set) {
++                ngx_del_timer(c->read);
++            }
+ 
+             if (c->write->timer_set) {
+                 ngx_del_timer(c->write);

@@ -1,0 +1,54 @@
+Kyorux: warn when the native upstream keepalive cache keeps evicting idle
+connections: 60 or more within one 60-second window, at most one warning per
+minute per worker, written to the cycle log (no request line, so no query
+string). An undersized kyorux_upstream_keepalive_max_idle shows in the error
+log instead of only as lost throughput (#141).
+
+diff --git a/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c b/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c
+index 3254390..88b991d 100644
+--- a/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c
++++ b/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c
+@@ -643,6 +643,43 @@ ngx_http_lua_balancer_free_peer(ngx_peer_connection_t *pc, void *data,
+ 
+                 ngx_http_lua_balancer_close(item->connection);
+ 
++#if (NGX_HTTP_LUA_KONG)
++                {
++                    /*
++                     * Kyorux: the cache is full and an idle connection was
++                     * closed to make room. Occasional evictions are normal;
++                     * 60 or more within one 60-second window mean the cache
++                     * is too small for the upstream addresses in use, and
++                     * requests pay for new connections (TLS handshakes).
++                     * The warning has its own cooldown (once per minute per
++                     * worker) and goes to the cycle log: a request's log
++                     * would append the request line, query string included.
++                     */
++                    static time_t      window_start, last_warning;
++                    static ngx_uint_t  evicted;
++                    time_t             now = ngx_time();
++
++                    if (now - window_start >= 60) {
++                        window_start = now;
++                        evicted = 0;
++                    }
++
++                    evicted++;
++
++                    if (evicted >= 60 && now - last_warning >= 60) {
++                        ngx_log_error(NGX_LOG_WARN, ngx_cycle->log, 0,
++                                      "lua balancer: upstream keepalive "
++                                      "cache full: %ui idle connections "
++                                      "closed in %T s to make room "
++                                      "(balancer_keepalive %ui); raise "
++                                      "kyorux_upstream_keepalive_max_idle",
++                                      evicted, now - window_start + 1,
++                                      lscf->balancer.max_cached);
++                        last_warning = now;
++                    }
++                }
++#endif
++
+             } else {
+                 q = ngx_queue_head(&lscf->balancer.free);
+                 ngx_queue_remove(q);

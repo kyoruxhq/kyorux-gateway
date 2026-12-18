@@ -1,0 +1,12 @@
+# Override for the production-like scenario: same settings as ../vs/compose.yml.
+x-vs-env: &vs-env
+  KONG_REAL_IP_HEADER: X-Forwarded-For
+  KONG_TRUSTED_IPS: 0.0.0.0/0,::/0
+  KONG_NGINX_PROXY_LARGE_CLIENT_HEADER_BUFFERS: 4 16k
+  KONG_NGINX_PROXY_PROXY_BUFFER_SIZE: 16k
+  KONG_NGINX_PROXY_PROXY_BUFFERS: 4 16k
+services:
+  kong394: {environment: *vs-env}
+  kong395: {environment: *vs-env}
+  kyorux: {environment: *vs-env}
+  kyorux-enc: {environment: *vs-env}

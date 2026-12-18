@@ -1,0 +1,111 @@
+name: Migration report
+description: Share the results of testing a migration from Kong Gateway OSS to Kyorux.
+labels: [migration-report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing Kyorux with your Kong Gateway OSS configuration. We'd like to hear how it went, whether the migration succeeded or you stopped partway through.
+        For a staging rehearsal, use the [migration guide](../blob/main/docs/guides/migrate-from-kong.md) and review the [changed defaults](../blob/main/docs/guides/migrate-from-kong.md#changed-defaults).
+  - type: dropdown
+    id: kong-version
+    attributes:
+      label: Source Kong Gateway OSS version
+      description: If you select a range or Other, include the exact version in your results below.
+      options:
+        - "3.9.5"
+        - "3.9.4"
+        - "3.9.0-3.9.3"
+        - "3.8.x"
+        - "3.4-3.7"
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: kyorux-version
+    attributes:
+      label: Kyorux version or image digest
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment mode
+      options:
+        - PostgreSQL
+        - DB-less
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Docker
+        - Kubernetes with Kong Ingress Controller
+        - VM
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: architecture
+    attributes:
+      label: Architecture
+      options:
+        - amd64
+        - arm64
+    validations:
+      required: true
+  - type: dropdown
+    id: config-management
+    attributes:
+      label: Configuration management
+      description: If you select Other, describe your workflow below, including any declarative files.
+      multiple: true
+      options:
+        - decK
+        - Admin API
+        - KIC
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: plugins
+    attributes:
+      label: Plugins in use
+      description: List the bundled and custom plugins you tested. Include custom plugin versions if known, or enter "None" if you used no plugins.
+    validations:
+      required: true
+  - type: textarea
+    id: worked
+    attributes:
+      label: What worked?
+      description: Describe the routes, plugins, and workflows you verified. If you stopped before verifying anything, say where.
+    validations:
+      required: true
+  - type: textarea
+    id: differences
+    attributes:
+      label: What failed or behaved differently?
+      description: Include relevant steps and log excerpts. Redact secrets and sensitive details from logs and configuration. If you saw no differences, enter "None".
+    validations:
+      required: true
+  - type: textarea
+    id: rollback
+    attributes:
+      label: Did you try rolling back to Kong?
+      description: Answer yes or no. If yes, describe what you restored and what happened.
+    validations:
+      required: true
+  - type: textarea
+    id: changed-defaults
+    attributes:
+      label: Which changed defaults affected you?
+      description: Include the setting names, how they affected your test, and any values you had to override. Redact secrets.
+  - type: checkboxes
+    id: quote-consent
+    attributes:
+      label: Permission to quote
+      options:
+        - label: You may quote this report anonymously in the changelog or docs
+          required: false

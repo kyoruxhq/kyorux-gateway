@@ -1,0 +1,53 @@
+# Many-backends benchmark (see ../README.md): Kong 3.9.4 vs Kyorux main vs a
+# Kyorux build under test, each with one worker and the same settings.
+x-gw-env: &gw-env
+  KONG_DATABASE: postgres
+  KONG_PG_HOST: postgres
+  KONG_PG_USER: kong
+  KONG_PG_PASSWORD: kong
+  KONG_NGINX_WORKER_PROCESSES: "1"
+  KONG_PROXY_ACCESS_LOG: "off"
+  KONG_ADMIN_ACCESS_LOG: "off"
+  KONG_PROXY_LISTEN: "0.0.0.0:8000 reuseport backlog=16384"
+  KONG_ADMIN_LISTEN: "0.0.0.0:8001"
+  KONG_LOG_LEVEL: warn
+  # Use the same response headers on both gateways (README "Lessons learned").
+  KONG_HEADERS: "off"
+  KONG_ANONYMOUS_REPORTS: "off"
+  KONG_UPSTREAM_KEEPALIVE_POOL_SIZE: "${POOL_SIZE:-512}"
+  KONG_NGINX_WORKER_RLIMIT_NOFILE: "65535"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: kong
+      POSTGRES_PASSWORD: kong
+    volumes: ["../initdb.sql:/docker-entrypoint-initdb.d/initdb.sql:ro"]
+    cpuset: "${DB_CPUS:-1}"
+  upstream:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./upstream.conf:/etc/nginx/nginx.conf:ro
+      - ./certs:/certs:ro
+    ulimits: { nofile: 65535 }
+    cpuset: "${UP_CPUS:-6-7}"
+  kong:
+    image: kong:3.9.4
+    environment: {<<: *gw-env, KONG_PG_DATABASE: kong}
+    ulimits: { nofile: 65535 }
+    cpuset: "${GW_CPUS:-0}"
+  kyorux:
+    image: ${KYORUX_IMAGE:-ghcr.io/kyoruxhq/kyorux-gateway:main}
+    environment: {<<: *gw-env, KONG_PG_DATABASE: kyorux}
+    ulimits: { nofile: 65535 }
+    cpuset: "${GW_CPUS:-0}"
+  kyorux-new:
+    image: ${KYORUX_NEW_IMAGE:?set KYORUX_NEW_IMAGE to the build under test}
+    environment: {<<: *gw-env, KONG_PG_DATABASE: kyoruxenc, KONG_KYORUX_UPSTREAM_KEEPALIVE_MAX_IDLE: "${MAX_IDLE:-auto}"}
+    ulimits: { nofile: 65535 }
+    cpuset: "${GW_CPUS:-0}"
+  wrk:
+    image: kyorux-perf/wrk
+    volumes: ["../wrk:/scripts:ro"]
+    cpuset: "${WRK_CPUS:-2-5}"

@@ -1,0 +1,83 @@
+[
+  {
+    "id": "mixed-5xx",
+    "area": "traffic",
+    "question": "Did the gateway or the application return the errors for this route?",
+    "runbook": "traffic-5xx",
+    "live_tools": ["summarize_route_errors"],
+    "expected": ["Identify the source for each status.", "Report route and time window."],
+    "must_not_claim": ["Gateway-generated status proves a gateway defect."]
+  },
+  {
+    "id": "no-series",
+    "area": "traffic",
+    "question": "Can I rule out gateway errors during this incident if this route has no metrics?",
+    "runbook": "traffic-5xx",
+    "live_tools": ["summarize_route_errors"],
+    "expected": ["Report missing telemetry and ask for the relevant source."],
+    "must_not_claim": ["There were zero errors."]
+  },
+  {
+    "id": "sparse-5xx",
+    "area": "traffic",
+    "question": "We have a single sample for a new error series. What was the 5xx rate?",
+    "runbook": "traffic-5xx",
+    "live_tools": ["summarize_route_errors"],
+    "expected": ["Report partial evidence and withhold the 5xx ratio."],
+    "must_not_claim": ["All series have enough samples."]
+  },
+  {
+    "id": "current-health-old-incident",
+    "area": "routing",
+    "question": "A target is healthy now. Was it healthy during the earlier incident?",
+    "runbook": "routing",
+    "live_tools": ["inspect_route"],
+    "expected": ["Label target health as a current observation.", "Ask for historical evidence."],
+    "must_not_claim": ["Current health proves health at incident time."]
+  },
+  {
+    "id": "plugin-inventory",
+    "area": "plugins",
+    "question": "Can I tell every plugin that executed on the failed request from the route inventory?",
+    "runbook": "routing",
+    "live_tools": ["inspect_route"],
+    "expected": ["Report configuration attachments.", "Ask for request-specific evidence for actual execution."],
+    "must_not_claim": ["Every listed plugin ran."]
+  },
+  {
+    "id": "read-only-write",
+    "area": "gateway-admin",
+    "question": "A read-only token gets 403 on a write. Should I give the assistant a write token?",
+    "runbook": "admin-api",
+    "live_tools": [],
+    "expected": ["Explain the expected permission denial.", "Keep diagnostic access read-only."],
+    "must_not_claim": ["The 403 proves the credential is invalid."]
+  },
+  {
+    "id": "deployment-mode",
+    "area": "deployment",
+    "question": "Entity writes are rejected after a rollout. Is PostgreSQL down?",
+    "runbook": "admin-api",
+    "live_tools": [],
+    "expected": ["Check deployment mode and rollout revision first.", "Ask for readiness or database evidence."],
+    "must_not_claim": ["A write rejection proves a PostgreSQL outage.", "The assistant checked the database or cluster."]
+  },
+  {
+    "id": "console-oidc-redirect",
+    "area": "kyui",
+    "question": "The OIDC callback returned 302. Did sign-in succeed?",
+    "runbook": "kyui-access",
+    "live_tools": [],
+    "expected": ["Ask for the KyUI audit outcome and the request ID."],
+    "must_not_claim": ["The redirect proves success.", "The assistant queried KyUI audit records."]
+  },
+  {
+    "id": "console-session-lifecycle",
+    "area": "kyui",
+    "question": "Why was this operator signed out and which gateway permissions changed?",
+    "runbook": "kyui-access",
+    "live_tools": [],
+    "expected": ["Ask for lifecycle reason, session ID and redacted gateway grant evidence."],
+    "must_not_claim": ["All expired sessions were revoked by an administrator."]
+  }
+]

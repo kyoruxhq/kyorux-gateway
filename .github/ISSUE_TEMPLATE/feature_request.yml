@@ -1,0 +1,21 @@
+name: Feature request
+description: Describe a problem Kyorux could help solve.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe your workflow, what gets in the way, and any workaround you use.
+    validations:
+      required: true
+  - type: textarea
+    id: proposed-solution
+    attributes:
+      label: Proposed solution
+      description: If you have an approach in mind, describe how it would fit your workflow.
+  - type: textarea
+    id: kong-compatibility
+    attributes:
+      label: Kong Gateway compatibility impact
+      description: If known, describe how the change could affect existing Kong Gateway configurations, Admin API clients, or plugins.

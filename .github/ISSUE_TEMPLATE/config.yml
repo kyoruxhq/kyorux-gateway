@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and help
+    url: https://github.com/kyoruxhq/kyorux-gateway/discussions/categories/q-a
+    about: Ask about installation, configuration, or migration in Q&A.
+  - name: Security vulnerabilities
+    url: https://github.com/kyoruxhq/kyorux-gateway/blob/main/SECURITY.md#reporting-a-vulnerability
+    about: Follow the security policy to report vulnerabilities privately, including by email at security@kyorux.com.

@@ -1,0 +1,347 @@
+# Kyorux changes to Kong's Admin API OSS 3.9 spec (upstream/kong-admin-oss-3.9.yaml).
+# tools/api/build_spec.py applies this file and writes kyorux-admin-api.yaml.
+# Every deviation from Kong's file is listed here. See docs/specs/admin-api-openapi.md.
+
+info:
+  title: Kyorux Admin API
+  version: 3.9.4
+  # replaces Kong's contact (Kong's documentation team)
+  contact:
+    name: Kyorux
+    url: https://kyorux.com
+  license:
+    name: Apache 2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0.html
+  description: |
+    Kyorux is an API gateway that runs your Kong Gateway OSS 3.x configuration.
+    Its Admin API supports the same endpoints, entities and `decK` workflows.
+
+    This reference is derived from Kong's Admin API OSS 3.9 specification
+    (Apache 2.0, https://github.com/Kong/developer.konghq.com), with the Kyorux
+    changes described below. Kyorux is not affiliated with Kong Inc.
+
+    The Admin API listens on port `8001` (HTTP) and `8444` (HTTPS). Keep it
+    on a private network: it gives full control over the gateway.
+
+    ## Authentication and roles (Kyorux)
+
+    Kong OSS leaves the Admin API open. Kyorux can require a token. It is off by
+    default (`kyorux_admin_auth = off`), so replacing Kong with Kyorux changes
+    nothing until you enable it.
+
+    - Send the token as `Kong-Admin-Token: <token>` (the header decK and the
+      Kong Ingress Controller use) or `Authorization: Bearer <token>`. Sending
+      both, or repeating a header, is rejected. Tokens in the query string or
+      body are never read.
+    - Tokens are configured by their SHA-256 hash with a name and a role in
+      `kyorux_admin_auth_tokens` (or `kyorux_admin_auth_tokens_file`); an initial
+      `rw` token can come from `KONG_KYORUX_ADMIN_AUTH_TOKEN`. Generate one with
+      `kong kyorux admin-token --name <name> --role rw|ro`.
+    - Roles: `rw` can use every endpoint. `ro` can only use `GET` and `HEAD`;
+      other methods return `403`. `GET /config` (declarative export) is `403`
+      for `ro` because it cannot be redacted.
+    - Read-only tokens never see secrets: in every JSON response to a `ro`
+      token, secret fields (passwords, keys, client secrets, private keys,
+      tokens and fields Kong marks as encrypted) are returned as `"<redacted>"`.
+    - Missing or unknown tokens return `401` with `{"message":"Unauthorized"}`
+      and `WWW-Authenticate: Bearer realm="kong-admin"`. The response never says
+      which check failed.
+    - Every change is written to a JSON audit log with the token name.
+
+    With authentication off, the responses documented as `401` and `403` do not
+    occur.
+
+    ## Credential encryption (Kyorux)
+
+    With `kyorux_credential_encryption = on` in `hash` mode, `key-auth` keys are
+    stored as a one-way blind index and cannot be read back through the Admin
+    API. The default `encrypt` mode returns keys as before, so `decK` keeps
+    working.
+
+# Operations Kong 3.9 still serves but its 3.9 spec no longer documents (they
+# were in Kong's 3.4 spec, kong-admin-api.yml). Written here in 3.9 style.
+add_paths:
+  /plugins/enabled:
+    get:
+      operationId: list-enabled-plugins
+      summary: List enabled plugins
+      description: Returns the names of the plugins enabled on this node (`plugins` setting).
+      tags:
+        - Plugins
+      responses:
+        '200':
+          description: Enabled plugins
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled_plugins:
+                    type: array
+                    items:
+                      type: string
+              example:
+                enabled_plugins: [key-auth, rate-limiting, cors]
+  /upstreams/{upstream_id_or_name}/health:
+    parameters:
+      - $ref: '#/components/parameters/upstream_id_or_name'
+    get:
+      operationId: get-upstream-health
+      summary: Show upstream health for this node
+      description: >-
+        Returns the health status of every target of the upstream, as seen by
+        the node that answers the request. Use `?balancer_health=1` for the
+        balancer's overall health.
+      tags:
+        - Upstreams
+      parameters:
+        - name: balancer_health
+          in: query
+          required: false
+          description: When set to 1, return the balancer health instead of the targets.
+          schema:
+            type: integer
+            enum: [1]
+      responses:
+        '200':
+          description: Health of the upstream targets
+        '404':
+          description: Upstream not found
+  /upstreams/{upstream_id_or_name}/targets/all:
+    parameters:
+      - $ref: '#/components/parameters/upstream_id_or_name'
+    get:
+      operationId: list-all-targets-for-upstream
+      summary: List all targets of an upstream
+      description: Lists every target of the upstream, including the history of weight changes.
+      tags:
+        - Targets
+      responses:
+        '200':
+          description: Targets
+        '404':
+          description: Upstream not found
+  /upstreams/{upstream_id_or_name}/targets/{target_id_or_target}/healthy:
+    parameters:
+      - $ref: '#/components/parameters/upstream_id_or_name'
+      - $ref: '#/components/parameters/target_id_or_target'
+    put:
+      operationId: set-target-as-healthy
+      summary: Set target as healthy
+      description: >-
+        Marks the target healthy for the active and passive health checkers. With a database, the change is broadcast
+        to the other nodes; in DB-less mode it only affects the node that
+        answers. Health status is not persisted. Not available on control
+        plane nodes in hybrid mode.
+      tags:
+        - Targets
+      responses:
+        '204':
+          description: Status updated
+        '400':
+          description: >-
+            The status cannot be set, for example because health checks are
+            not enabled for this upstream.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+        '404':
+          description: Upstream or target not found
+  /upstreams/{upstream_id_or_name}/targets/{target_id_or_target}/unhealthy:
+    parameters:
+      - $ref: '#/components/parameters/upstream_id_or_name'
+      - $ref: '#/components/parameters/target_id_or_target'
+    put:
+      operationId: set-target-as-unhealthy
+      summary: Set target as unhealthy
+      description: >-
+        Marks the target unhealthy for the active and passive health checkers. With a database, the change is broadcast
+        to the other nodes; in DB-less mode it only affects the node that
+        answers. Health status is not persisted. Not available on control
+        plane nodes in hybrid mode.
+      tags:
+        - Targets
+      responses:
+        '204':
+          description: Status updated
+        '400':
+          description: >-
+            The status cannot be set, for example because health checks are
+            not enabled for this upstream.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+        '404':
+          description: Upstream or target not found
+  /upstreams/{upstream_id_or_name}/targets/{target_id_or_target}/{address}/healthy:
+    parameters:
+      - $ref: '#/components/parameters/upstream_id_or_name'
+      - $ref: '#/components/parameters/target_id_or_target'
+      - name: address
+        in: path
+        required: true
+        description: Address (IP and port) of the target to update, for targets that resolve to several addresses.
+        schema:
+          type: string
+          example: 192.168.0.10:8000
+    put:
+      operationId: set-target-address-as-healthy
+      summary: Set target address as healthy
+      description: >-
+        Marks one address of the target healthy. With a database, the change is broadcast
+        to the other nodes; in DB-less mode it only affects the node that
+        answers. Health status is not persisted. Not available on control
+        plane nodes in hybrid mode.
+      tags:
+        - Targets
+      responses:
+        '204':
+          description: Status updated
+        '400':
+          description: >-
+            The status cannot be set, for example because health checks are
+            not enabled for this upstream.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+        '404':
+          description: Upstream or target not found
+  /upstreams/{upstream_id_or_name}/targets/{target_id_or_target}/{address}/unhealthy:
+    parameters:
+      - $ref: '#/components/parameters/upstream_id_or_name'
+      - $ref: '#/components/parameters/target_id_or_target'
+      - name: address
+        in: path
+        required: true
+        description: Address (IP and port) of the target to update, for targets that resolve to several addresses.
+        schema:
+          type: string
+          example: 192.168.0.10:8000
+    put:
+      operationId: set-target-address-as-unhealthy
+      summary: Set target address as unhealthy
+      description: >-
+        Marks one address of the target unhealthy. With a database, the change is broadcast
+        to the other nodes; in DB-less mode it only affects the node that
+        answers. Health status is not persisted. Not available on control
+        plane nodes in hybrid mode.
+      tags:
+        - Targets
+      responses:
+        '204':
+          description: Status updated
+        '400':
+          description: >-
+            The status cannot be set, for example because health checks are
+            not enabled for this upstream.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+        '404':
+          description: Upstream or target not found
+
+# Paths documented here that a traditional DB-less node (the smoke test) does
+# not list in GET /endpoints. Checked by tools/api/check_endpoints.py.
+expected_unserved:
+  # Only registered with role = control_plane.
+  - /debug/cluster/control-planes-nodes/log-level/{log_level}
+  # Kong's generic HEAD/OPTIONS answer on every endpoint, not a route.
+  - /{endpoint}
+
+# Shared responses. HTTP401Error is referenced by Kong's file on most
+# operations but describes proxy key-auth errors; Kyorux redefines it as the
+# Admin API authentication error.
+components:
+  responses:
+    HTTP401Error:
+      description: >-
+        Unauthorized: Admin API authentication is on and the token is missing,
+        unknown or sent in an ambiguous way.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+          example: Bearer realm="kong-admin"
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [message]
+            properties:
+              message:
+                type: string
+          example:
+            message: Unauthorized
+
+# Read operations that return 403 to read-only tokens.
+ro_forbidden:
+  - path: /config
+    method: get
+
+# GET operations under these tags may return secrets; for ro tokens they are
+# redacted.
+redaction_tags:
+  - Plugins
+  - Certificates
+  - Keys
+  - Vaults
+
+# Text overrides by JSON pointer.
+descriptions:
+  "/servers/0/variables/hostname/description": Hostname for the Kyorux Admin API
+  "/servers/0/variables/path/description": Base path for the Kyorux Admin API
+  "/servers/0/variables/port/description": Port for the Kyorux Admin API
+  "/servers/0/variables/protocol/description": Protocol for requests to the Kyorux Admin API
+
+# Broken paths in Kong's file, fixed here.
+path_fixes:
+  # Missing slash before "plugins" in Kong's spec.
+  "/services/{service_id_or_name}plugins": "/services/{service_id_or_name}/plugins"
+
+# Operations or fields to drop (JSON pointers). Wasm paths and tags are removed
+# by the build itself (filter chains, /schemas/filters).
+remove: []
+
+# Mentions of Enterprise, Konnect, RBAC or workspaces that were reviewed and
+# kept because they are accurate for Kyorux too, as pointer: hash of the
+# reviewed text. A new mention, or a changed text, fails the build until it is
+# reviewed here. Reviewed 2026-11-20.
+reviewed_mentions:
+  # Example tag values; any string is a valid tag.
+  "/components/schemas/SNI/properties/tags/items/example": d47631e41d7e
+  "/paths/~1ca_certificates/get/description": 8cf9042dd6ad
+  "/paths/~1certificates/get/description": 8ff44885da7e
+  "/paths/~1consumers/get/description": 4242bfa4ada9
+  "/paths/~1plugins/get/description": 49ca9c1e0862
+  # Link to Kong's secrets management docs; vaults work the same in Kyorux.
+  "/components/schemas/Vault/properties/config/description": f25d0b78a33e
+  "/tags/8/description": ea5f24aa5cd8
+  # True for Kyorux too: OSS ignores the certificate passphrase.
+  "/components/requestBodies/cert-request/content/application~1json/schema/properties/passphrase/description": 1356772b71f8
+  # Example output of GET /endpoints from an Enterprise node; illustrative only.
+  "/components/responses/get-endpoints/content/application~1json/schema/x-examples/Example 1/data/119": 9050fc7d85ca
+  "/components/responses/get-endpoints/content/application~1json/schema/x-examples/Example 1/data/120": 033b6289faa9
+  "/components/responses/get-endpoints/content/application~1json/examples/Get all endpoints/value/data/127": 9050fc7d85ca
+  "/components/responses/get-endpoints/content/application~1json/examples/Get all endpoints/value/data/128": 033b6289faa9
+  # GET / reports the edition; Kyorux reports "community".
+  "/paths/~1/get/description": 10674ed45d0e
+  "/paths/~1/get/responses/200/content/application~1json/schema/properties/edition/description": 1802149f53d3
+  # Example Server header values (Kyorux sends no Server header by default).
+  "/paths/~1{endpoint}/head/responses/204/headers/Server/schema/example": 72088631a6ea
+  "/paths/~1{endpoint}/options/responses/204/headers/Server/schema/example": 72088631a6ea

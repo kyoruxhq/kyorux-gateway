@@ -1,0 +1,8 @@
+# Step 1: official kong/ingress chart, only the gateway image swapped to Kyorux.
+# Nothing else changes; Kyorux logs a warning because the Admin API is exposed
+# without authentication.
+gateway:
+  image:
+    repository: ghcr.io/kyoruxhq/kyorux-gateway
+    tag: main
+    effectiveSemver: 3.9.4   # Kong compatibility version for every Kyorux tag

@@ -1,0 +1,34 @@
+# Step 3: Admin API authentication on, one token per client.
+#
+# KIC gets its own token, so the audit log shows "kic" for its changes and it
+# can be rotated alone. Generate it with the Kyorux image (prints the token once
+# and the hashed config line):
+#
+#   docker run --rm --entrypoint kong ghcr.io/kyoruxhq/kyorux-gateway:main \
+#     kyorux admin-token --name kic --role rw
+#
+#   kubectl -n kong create secret generic kyorux-kic-token --from-literal=token=<token>
+#
+# Only the HASH goes to the gateway (not secret, can live in values/ConfigMap).
+#
+# The emergency ("env") token is optional: keep it in your secrets manager,
+# never use it day to day, and alert when it shows up in the audit log.
+gateway:
+  image:
+    repository: ghcr.io/kyoruxhq/kyorux-gateway
+    tag: main
+    effectiveSemver: 3.9.4
+  env:
+    kyorux_admin_auth: "on"
+    kyorux_admin_audit_log: /dev/stdout
+    kyorux_admin_auth_tokens: "kic:rw:REPLACE_WITH_KIC_TOKEN_SHA256"
+    # emergency token (optional)
+    kyorux_admin_auth_token:
+      valueFrom:
+        secretKeyRef: { name: kyorux-admin-token, key: token, optional: true }
+controller:
+  ingressController:
+    env:
+      kong_admin_token:          # CONTROLLER_KONG_ADMIN_TOKEN
+        valueFrom:
+          secretKeyRef: { name: kyorux-kic-token, key: token }

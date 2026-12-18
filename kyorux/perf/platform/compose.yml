@@ -1,0 +1,60 @@
+# Multi-service platform scenario (gen.py): Kong 3.9.4 vs Kyorux main vs a Kyorux
+# build under test, same plugins and settings. Mock backends run on the
+# OpenResty inside a Kyorux image (no extra image to pull).
+x-gw-env: &gw-env
+  KONG_DATABASE: postgres
+  KONG_PG_HOST: postgres
+  KONG_PG_USER: kong
+  KONG_PG_PASSWORD: kong
+  KONG_NGINX_WORKER_PROCESSES: "${GW_WORKERS:-2}"
+  KONG_PROXY_ACCESS_LOG: "off"
+  KONG_ADMIN_ACCESS_LOG: "off"
+  KONG_PROXY_LISTEN: "0.0.0.0:8000 reuseport backlog=16384"
+  KONG_ADMIN_LISTEN: "0.0.0.0:8001"
+  KONG_LOG_LEVEL: warn
+  KONG_HEADERS: "off"                      # Equalized across the benchmark images
+  KONG_ANONYMOUS_REPORTS: "off"
+  KONG_NGINX_HTTP_CLIENT_MAX_BODY_SIZE: "40m"   # same limit on all three
+  KONG_UPSTREAM_KEEPALIVE_POOL_SIZE: "${POOL_SIZE:-512}"
+  KONG_NGINX_WORKER_RLIMIT_NOFILE: "65535"
+  KONG_KYORUX_PLUGIN_DEFAULTS: kong        # ignored by Kong; same plugin defaults everywhere
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: kong, POSTGRES_PASSWORD: kong }
+    volumes: ["../initdb.sql:/docker-entrypoint-initdb.d/initdb.sql:ro"]
+    cpuset: "${DB_CPUS:-10-11}"
+  redis:
+    image: redis:7
+    cpuset: "${DB_CPUS:-10-11}"
+  backends:
+    image: ${MOCK_IMAGE:-kyorux:or131}
+    entrypoint: ["sh", "-c", "mkdir -p /tmp/m/logs && exec /usr/local/openresty/nginx/sbin/nginx -p /tmp/m -c /mock/backends.conf -g 'daemon off;'"]
+    volumes: ["./backends.conf:/mock/backends.conf:ro"]
+    ulimits: { nofile: 65535 }
+    cpuset: "${UP_CPUS:-8-9}"
+  logsink:   # http-log endpoint, apart from the backends' connection counter
+    image: nginx:1.27-alpine
+    command: ["nginx", "-g", "daemon off;", "-c", "/logsink.conf"]
+    volumes: ["./logsink.conf:/logsink.conf:ro"]
+    cpuset: "${UP_CPUS:-8-9}"
+  kong:
+    image: kong:3.9.4
+    environment: {<<: *gw-env, KONG_PG_DATABASE: kong}
+    ulimits: { nofile: 65535 }
+    cpuset: "${GW_CPUS:-2-3}"
+  kyorux:
+    image: ${KYORUX_IMAGE:-kyorux:ci}
+    environment: {<<: *gw-env, KONG_PG_DATABASE: kyorux}
+    ulimits: { nofile: 65535 }
+    cpuset: "${GW_CPUS:-2-3}"
+  kyorux-new:
+    image: ${KYORUX_NEW_IMAGE:?set KYORUX_NEW_IMAGE to the build under test}
+    environment: {<<: *gw-env, KONG_PG_DATABASE: kyoruxenc}
+    ulimits: { nofile: 65535 }
+    cpuset: "${GW_CPUS:-2-3}"
+  wrk:
+    image: kyorux-perf/wrk
+    volumes: ["../wrk:/scripts:ro"]
+    cpuset: "${WRK_CPUS:-4-7}"

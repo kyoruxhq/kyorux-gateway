@@ -1,0 +1,42 @@
+name: MCP diagnostics
+
+# Unit and stdio tests of the read-only MCP diagnostics pilot (kyorux/mcp-diagnostics),
+# plus a promtool evaluation of its PromQL against timestamped samples.
+# The gateway specs and image workflows skip these paths.
+on:
+  pull_request:
+    paths:
+      - "kyorux/mcp-diagnostics/**"
+      - ".github/workflows/mcp-diagnostics.yml"
+  push:
+    branches: [main]
+    paths:
+      - "kyorux/mcp-diagnostics/**"
+      - ".github/workflows/mcp-diagnostics.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: node --test
+    # Same runner switch as lint.yml: pull requests from forks never reach self-hosted runners
+    runs-on: ${{ vars.KYORUX_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "kyorux-x64"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The checkout is mounted read-only and copied inside the container, so a failed or
+      # cancelled run leaves no root-owned files on a persistent self-hosted runner.
+      - name: Install locked dependencies, run the tests and render the PromQL test
+        run: |
+          mkdir -p "$RUNNER_TEMP/promql"
+          docker run --rm -v "$PWD/kyorux/mcp-diagnostics:/src:ro" -v "$RUNNER_TEMP/promql:/out" \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp -w /tmp \
+            node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb \
+            sh -ec 'cp -r /src /tmp/m && cd /tmp/m && npm ci --ignore-scripts --no-audit --no-fund \
+              && npm test && node promql/render.mjs > /out/test.yml'
+      - name: Evaluate the PromQL with promtool
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/promql:/t:ro" --entrypoint promtool \
+            prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 \
+            test rules /t/test.yml

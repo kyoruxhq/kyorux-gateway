@@ -1,0 +1,13 @@
+_format_version: "3.0"
+services:
+  - name: echo
+    url: http://127.0.0.1:8100/status
+    routes:
+      - name: echo
+        paths: ["/echo"]
+        plugins:
+          - name: key-auth
+consumers:
+  - username: alice
+    keyauth_credentials:
+      - key: alice-secret-key-123

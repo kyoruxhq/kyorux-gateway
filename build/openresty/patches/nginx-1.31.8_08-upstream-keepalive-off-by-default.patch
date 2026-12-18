@@ -1,0 +1,29 @@
+Kyorux: keep upstream keepalive off unless configured. nginx 1.29.7 enabled the
+"keepalive" directive by default (32 connections, matched by address only).
+Kong's balancer_by_lua keeps its own pools keyed by address, SNI and TLS
+settings; the default cache would reuse TLS connections across services.
+
+diff --git a/bundle/nginx-1.31.8/src/http/modules/ngx_http_upstream_keepalive_module.c b/bundle/nginx-1.31.8/src/http/modules/ngx_http_upstream_keepalive_module.c
+index c605e98..8ca93a4 100644
+--- a/bundle/nginx-1.31.8/src/http/modules/ngx_http_upstream_keepalive_module.c
++++ b/bundle/nginx-1.31.8/src/http/modules/ngx_http_upstream_keepalive_module.c
+@@ -545,6 +545,19 @@ ngx_http_upstream_keepalive_init_main_conf(ngx_conf_t *cf, void *conf)
+             continue;
+         }
+ 
++#if (NGX_HTTP_LUA_KONG)
++        /*
++         * Kyorux: keep the nginx < 1.29.7 default (no "keepalive" means no
++         * cache). Kong's balancer_by_lua owns upstream connection reuse and
++         * keys its pools by address, SNI and TLS settings; this cache only
++         * matches the address and would share TLS connections between
++         * services with different SNI, CA or client certificate.
++         */
++        if (kcf->max_cached == NGX_CONF_UNSET_UINT) {
++            continue;
++        }
++#endif
++
+         ngx_conf_init_msec_value(kcf->time, 3600000);
+         ngx_conf_init_msec_value(kcf->timeout, 60000);
+         ngx_conf_init_uint_value(kcf->requests, 1000);

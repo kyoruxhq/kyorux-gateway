@@ -1,0 +1,20 @@
+Kyorux: never use the keepalive pool name as the upstream TLS name. ngx_lua 0.10.27+
+copies set_current_peer's third argument (Kong passes its keepalive pool key,
+e.g. ip|port|sni|tls_verify|...) to u->ssl_name. Only proxy_ssl_name /
+grpc_ssl_name in the template kept it away from SNI and certificate hostname
+verification; with Kong's module built in, the name is left as nginx sets it,
+as in Kong 3.9 (review on #141).
+
+diff --git a/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c b/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c
+index bd56d9d..3254390 100644
+--- a/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c
++++ b/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c
+@@ -937,7 +937,7 @@ ngx_http_lua_ffi_balancer_set_current_peer(ngx_http_request_t *r,
+         ngx_memcpy(bp->host.data, host, host_len);
+         bp->host.len = host_len;
+ 
+-#if (NGX_HTTP_SSL)
++#if (NGX_HTTP_SSL) && !(NGX_HTTP_LUA_KONG)
+         if (u->ssl) {
+             u->ssl_name = bp->host;
+         }

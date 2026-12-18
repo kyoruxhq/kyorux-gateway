@@ -1,0 +1,36 @@
+_format_version: "3.0"
+services:
+  - name: echo
+    url: http://echo:80
+    routes:
+      # API: bearer tokens from Keycloak, audience "api"
+      - name: api
+        paths: [/api]
+        plugins:
+          - name: kyorux-oidc
+            config:
+              issuer: http://localhost:8080/realms/example
+              ssl_verify: false   # local Keycloak over http; never in production
+              audiences: [api]
+              upstream_headers:
+                - { header: X-Client, claim: azp }
+      # Browser app: login with Keycloak, session cookie
+      - name: app
+        paths: [/app]
+        plugins:
+          - name: kyorux-oidc
+            config:
+              issuer: http://localhost:8080/realms/example
+              ssl_verify: false
+              auth_methods: [session, authorization_code]
+              client_id: web
+              client_secret: web-secret
+              redirect_uri: http://localhost:8000/app/callback
+              session_secret: change-me-change-me-change-me-32b
+              session_cookie_secure: false   # http only for this example
+              logout_path: /app/logout
+              post_logout_redirect_uri: http://localhost:8000/app/anything
+              groups_claim: groups
+              upstream_headers:
+                - { header: X-User, claim: preferred_username }
+                - { header: X-Groups, claim: groups }

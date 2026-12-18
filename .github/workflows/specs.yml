@@ -1,0 +1,273 @@
+name: specs
+
+# Kong's and Kyorux's specs (#77), run with the same harness as locally
+# (kyorux/dev/README.md): builder image, Kong-CI-like services, run-specs.sh.
+# Fails on any failure not listed in kyorux/dev/known-failures.txt, and on any
+# listed failure that starts passing (so the list stays honest).
+
+# Pull requests only: every change reaches main through a PR whose specs
+# passed, so re-running them on the merge would only spend CI minutes (run it
+# by hand with workflow_dispatch if main ever needs checking). Docs-only and
+# benchmark-only PRs skip it. image.yml also calls this workflow for release
+# tags (v*), so a tag cannot publish an image unless its specs pass. The full
+# integration suites can also be run by hand on any ref (full_integration), so
+# the release gate is green before a tag is pushed.
+on:
+  pull_request:
+    paths:
+      # Run by default; omit only inputs classified as unrelated to this check.
+      - "**"
+      - "!**.md"
+      - "!docs/brand/**"
+      - "!tools/brand/**"
+      - "!kyorux/k8s/**"
+      - "!kyorux/perf/**"
+      - "!kyorux/mcp-diagnostics/**"
+      - "!.github/workflows/mcp-diagnostics.yml"
+      - "!kyorux/test/upgrade-rehearsal/**"
+      - "!.github/tests/test_path_filters.py"
+      - "!.github/workflows/ci-paths.yml"
+      - "!.github/workflows/sync-web.yml"
+      - "!.github/workflows/upstream-release.yml"
+      - "!kyorux/ci/upstream/**"
+      - "!kyorux/public/**"
+      - "!.github/workflows/api-spec.yml"
+      - "!.github/workflows/arm64-trial.yml"
+      - "!.github/workflows/lint.yml"
+      - "!.luacheckrc"
+      - "!.gitignore"
+      - "!.github/workflows/image.yml"
+      - "!.github/actions/image-e2e/**"
+      - "!kyorux/dev/lint.sh"
+      - "!kyorux/dev/build-image.sh"
+      - "!kyorux/dev/release-version.py"
+      - "!kyorux/docker/**"
+      - "!kyorux/test/go-plugin/**"
+      - "!kyorux/test/smoke.sh"
+      - "!kyorux/test/scan-image.sh"
+      - "!kyorux/test/go-plugin-e2e.sh"
+      - "!kyorux/test/deck-e2e.sh"
+      - "!kyorux/test/kong.yml"
+      - "!kyorux/test/go-plugin-kong.yml"
+      - "!kyorux/test/deck-kong.yml"
+      - "!kyorux/test/deck-ro-write.yml"
+      - "!kyorux/test/test_release_version.py"
+      - "!docs/api/**"
+      - "!tools/api/**"
+  # Manual runs on any branch, for example the Keycloak specs of a PR before
+  # a release (#182):
+  #   gh workflow run specs.yml --ref <branch> -f with_oidc=true \
+  #     -f spec_path=spec/03-plugins/46-kyorux-oidc
+  workflow_dispatch:
+    inputs:
+      full_integration:
+        description: Also run the full integration and dbless suites (about 2 hours)
+        type: boolean
+        default: false
+      with_oidc:
+        description: Also start Keycloak for the kyorux-oidc specs
+        type: boolean
+        default: false
+      spec_path:
+        description: Run only these spec paths (space-separated) instead of ci-specs.txt; skips the PostgreSQL TLS step
+        type: string
+        default: ""
+      self_hosted:
+        description: Run on a self-hosted runner (kyorux-x64); needs KYORUX_SELF_HOSTED=true
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      full_integration:
+        description: Run the complete integration suite for a release tag
+        type: boolean
+        default: false
+      self_hosted:
+        description: Run on a self-hosted runner (labels self-hosted, kyorux-x64); needs KYORUX_SELF_HOSTED=true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # manual runs with different inputs on one branch do not cancel each other
+  group: specs-${{ github.ref }}-${{ inputs.spec_path }}-${{ inputs.with_oidc }}-${{ inputs.full_integration }}
+  cancel-in-progress: true
+
+jobs:
+  specs:
+    name: Specs (unit, Kyorux, auth plugins)
+    # Self-hosted only when the repository variable KYORUX_SELF_HOSTED is true:
+    # same-repository pull requests, and manual or called runs that ask for it.
+    # Unset variable or pull requests from forks: GitHub-hosted.
+    runs-on: ${{ vars.KYORUX_SELF_HOSTED == 'true' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name != 'pull_request' && inputs.self_hosted)) && fromJSON('["self-hosted", "kyorux-x64"]') || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ inputs.full_integration && 360 || 120 }}
+    env:
+      # own network and container names: no clash with local runs on that machine
+      KYORUX_TEST_NET: kyorux-ci-test
+      KYORUX_SVC_PREFIX: ci-
+    steps:
+      - name: Validate manual suite selection
+        if: inputs.full_integration && inputs.spec_path != ''
+        run: |
+          echo "::error::Choose either full_integration or spec_path."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # Spot hosts currently ship Buildx 0.12.2; cache API v2 needs >=0.21.
+          # An explicit version forces setup-buildx to replace that host binary.
+          version: v0.39.1
+
+      - name: Builder image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: kyorux/dev/Dockerfile.builder
+          tags: kyorux-builder:bookworm
+          load: true
+          cache-from: type=gha,version=2,scope=kyorux-builder
+          # A cache service outage must not fail a successful builder image.
+          # Build and test errors still fail normally; do not continue-on-error.
+          cache-to: type=gha,version=2,scope=kyorux-builder,mode=max,ignore-error=true
+
+      # Only Bazel's repository (download) cache is kept between runs, as in
+      # image.yml: a disk cache breaks Kong's luarocks step.
+      - name: Bazel repository cache
+        # the self-hosted runner keeps ~/bazel-root between runs
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/bazel-root/cache/repos
+          key: specs-bazel-repo-${{ hashFiles('.requirements', 'BUILD.bazel', 'MODULE.bazel', 'WORKSPACE', '.bazelrc', 'build/**') }}
+          restore-keys: |
+            specs-bazel-repo-
+
+      - name: Test services
+        env:
+          # release tags also start Keycloak for the kyorux-oidc specs (#182);
+          # PR runs skip that suite's Keycloak cases; manual runs choose (with_oidc)
+          WITH_OIDC: ${{ (inputs.with_oidc || (inputs.full_integration && startsWith(github.ref, 'refs/tags/v'))) && '--with-oidc' || '' }}
+        run: |
+          kyorux/dev/pg-tls-services.sh down
+          kyorux/dev/services.sh down   # leftovers of a cancelled run (self-hosted)
+          kyorux/dev/services.sh up $WITH_OIDC
+
+      - name: Run specs
+        env:
+          # through the environment, never interpolated into the script
+          SPEC_PATH: ${{ inputs.spec_path }}
+        run: |
+          # self-hosted: reports of a previous run must not be compared
+          sudo rm -rf "$HOME/kyorux-logs"
+          mkdir -p "$HOME/kyorux-logs" "$HOME/bazel-root"
+          # Bazel refuses an output_user_root (and its server directory) not
+          # owned by the user running it (root in the builder container);
+          # ownership is restored below. Recursive: on the self-hosted runner
+          # the tree is kept from the previous run, already handed back.
+          sudo chown -R root:root "$HOME/bazel-root"
+          if [ -n "$SPEC_PATH" ]; then
+            printf '%s\n' "$SPEC_PATH" | tr -s ' ' '\n' > "$HOME/kyorux-logs/specs.txt"
+          else
+            cp kyorux/dev/ci-specs.txt "$HOME/kyorux-logs/specs.txt"
+          fi
+          cp kyorux/dev/known-failures.txt "$HOME/kyorux-logs/known-failures.txt"
+          git rev-parse HEAD > "$HOME/kyorux-logs/sha.txt"
+          {
+            printf 'SHA: %s\nHost: %s\n' "$(git rev-parse HEAD)" "$(uname -srm)"
+            docker version --format 'Docker server: {{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}'
+            docker info --format 'Docker resources: {{.NCPU}} CPUs, {{.MemTotal}} bytes of memory'
+            docker image inspect --format 'Builder: {{.Os}}/{{.Architecture}} {{.Id}}' kyorux-builder:bookworm
+          } > "$HOME/kyorux-logs/environment.txt"
+          docker run --rm --network "$KYORUX_TEST_NET" -e SPLIT=1 --ulimit nofile=65536:65536 \
+            --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
+            -v "$PWD":/src -v "$HOME/bazel-root":/bazel -v "$HOME/kyorux-logs":/logs \
+            -v "$PWD/kyorux/dev/run-specs.sh":/run-specs.sh:ro \
+            kyorux-builder:bookworm bash /run-specs.sh ci specs.txt
+
+      - name: Run PostgreSQL TLS specs or full release integration
+        if: inputs.spec_path == ''
+        shell: bash
+        env:
+          FULL_INTEGRATION: ${{ inputs.full_integration && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') }}
+        run: |
+          # Full: the integration (PostgreSQL) and dbless suites from
+          # .ci/test_suites.json, one busted process per file, fresh services
+          # per suite (kyorux/dev/integration-specs.py).
+          suites=pg-tls
+          if [ "$FULL_INTEGRATION" = true ]; then
+            suites="integration dbless"
+          fi
+          status=0
+          for suite in $suites; do
+            target=spec/02-integration/03-db/10-kyorux_pg_tls_spec.lua split=
+            if [ "$suite" != pg-tls ]; then
+              target=suite:$suite split=1
+              kyorux/dev/pg-tls-services.sh down
+              kyorux/dev/services.sh down
+              kyorux/dev/services.sh up
+            fi
+            echo "Running $suite ($target) at $(git rev-parse HEAD)"
+            kyorux/dev/pg-tls-services.sh up
+            docker run --rm --network "$KYORUX_TEST_NET" -e SPLIT="$split" -e SPEC_TIMEOUT --ulimit nofile=65536:65536 \
+              --sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.lo.disable_ipv6=0 \
+              -v "$PWD":/src -v "$HOME/bazel-root":/bazel -v "$HOME/kyorux-logs":/logs \
+              -v "${KYORUX_SVC_PREFIX}kyorux-pg-tls-certs":/pg-tls:ro \
+              -v "$PWD/kyorux/dev/run-specs.sh":/run-specs.sh:ro \
+              kyorux-builder:bookworm bash /run-specs.sh "$suite" "$target" || status=1
+            reports="$HOME/kyorux-logs/$suite.tap"
+            [ -n "$split" ] && reports=$(ls "$HOME/kyorux-logs/$suite"-*.tap)
+            # shellcheck disable=SC2086
+            python3 kyorux/dev/check-specs.py /dev/null $reports \
+              | tee "$HOME/kyorux-logs/$suite-summary.log" || status=1
+          done
+          exit "$status"
+
+      - name: Collect PostgreSQL TLS fixture logs
+        if: always()
+        run: |
+          for service in db proxy; do
+            container="${KYORUX_SVC_PREFIX}kyorux-pg-tls-$service"
+            if docker container inspect "$container" >/dev/null 2>&1; then
+              docker logs "$container" > "$HOME/kyorux-logs/pg-tls-$service.log" 2>&1
+            fi
+          done
+
+      - name: Restore ownership (cache save, artifact upload)
+        if: always()
+        run: |
+          # Early setup failures on fresh Spot hosts leave these paths absent.
+          for directory in "$HOME/bazel-root" "$HOME/kyorux-logs"; do
+            if [ -d "$directory" ]; then
+              sudo chown -R "$(id -u):$(id -g)" "$directory"
+            fi
+          done
+
+      - name: Compare with known failures
+        shell: bash
+        env:
+          SPEC_PATH: ${{ inputs.spec_path }}
+        run: |
+          # a single spec path (manual runs) must pass completely: the list of
+          # known failures covers the whole selection
+          known="$HOME/kyorux-logs/known-failures.txt"
+          [ -n "$SPEC_PATH" ] && known=/dev/null
+          python3 kyorux/dev/check-specs.py "$known" "$HOME"/kyorux-logs/ci-*.tap \
+            | tee "$HOME/kyorux-logs/ci-summary.log"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: specs-reports
+          path: ~/kyorux-logs/
+          retention-days: 14
+
+      - name: Stop test services
+        if: always()
+        run: |
+          kyorux/dev/pg-tls-services.sh down
+          kyorux/dev/services.sh down

@@ -1,0 +1,7 @@
+results/
+kong-20k.yml
+# decK inputs for the benchmarks (the root .gitignore ignores kong*.yml)
+!kong.yml
+!vs/kong.yml
+resync/base.yml
+resync/big.yml

@@ -1,0 +1,11 @@
+# Spec files the release integration suites skip, with the reason (#117).
+# Format: <path> <reason>. A path ending in "/" excludes a directory.
+# integration-specs.py rejects a line without a reason or a missing path.
+# Keep this list short: a failing spec belongs here only when the feature is
+# not part of Kyorux builds, never to hide a regression.
+
+spec/02-integration/20-wasm/ Kyorux builds ship without WasmX (docs/compatibility.md)
+spec/02-integration/10-external-plugins/03-wasm_spec.lua Kyorux builds ship without WasmX (docs/compatibility.md)
+spec/02-integration/10-external-plugins/01-process-management_spec.lua needs the Go and Python PDKs, not in the builder; kyorux/test/go-plugin-e2e.sh covers the Go pluginserver against every image
+spec/02-integration/10-external-plugins/02-execution_spec.lua needs the Go toolchain, not in the builder; covered by kyorux/test/go-plugin-e2e.sh
+spec/02-integration/10-external-plugins/99-reports_spec.lua needs the Go toolchain, not in the builder; covered by kyorux/test/go-plugin-e2e.sh

@@ -1,0 +1,39 @@
+name: Image end-to-end checks
+description: Check Go plugins and decK compatibility against the built Kyorux image
+inputs:
+  image:
+    description: Local Kyorux image tag
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Prepare E2E logs
+      id: logs
+      shell: bash
+      run: |
+        log_dir=$(mktemp -d "$RUNNER_TEMP/kyorux-e2e.XXXXXX")
+        echo "path=$log_dir" >> "$GITHUB_OUTPUT"
+
+    - name: Go plugin E2E
+      shell: bash
+      env:
+        TEST_IMAGE: ${{ inputs.image }}
+        E2E_LOG_DIR: ${{ steps.logs.outputs.path }}
+      run: kyorux/test/go-plugin-e2e.sh "$TEST_IMAGE" 2>&1 | tee "$E2E_LOG_DIR/go-plugin.log"
+
+    - name: decK E2E
+      shell: bash
+      env:
+        TEST_IMAGE: ${{ inputs.image }}
+        E2E_LOG_DIR: ${{ steps.logs.outputs.path }}
+      run: |
+        kyorux/test/deck-e2e.sh "$TEST_IMAGE" encrypt 2>&1 | tee "$E2E_LOG_DIR/deck-encrypt.log"
+        kyorux/test/deck-e2e.sh "$TEST_IMAGE" hash 2>&1 | tee "$E2E_LOG_DIR/deck-hash.log"
+
+    - name: Upload image E2E logs
+      if: ${{ !cancelled() && steps.logs.outputs.path != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: image-e2e-logs
+        path: ${{ steps.logs.outputs.path }}
+        retention-days: 14

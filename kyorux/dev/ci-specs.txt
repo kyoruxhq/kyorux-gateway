@@ -1,0 +1,27 @@
+# Specs run by .github/workflows/specs.yml (#77), one path per line (files or
+# directories). Phase 1: unit, Kyorux, auth plugins.
+# each unit spec directory in its own process: 21-dns-client patches the DNS
+# resolver and breaks every spec that runs after it in the same process
+spec/01-unit/*
+spec/02-integration/04-admin_api/30-kyorux_admin_auth_spec.lua
+# upstream connection pools: SNI/TLS/mTLS separation, pool_size=0 (OpenResty 1.31)
+spec/02-integration/05-proxy/25-upstream_keepalive_spec.lua
+# router with regex paths (PCRE2 JIT) in the three flavors: dependency bumps
+# of PCRE2 or OpenResty are otherwise only covered by the build
+spec/02-integration/05-proxy/02-router_spec.lua
+spec/02-integration/05-proxy/94-kyorux_disable_http2_alpn_spec.lua
+spec/02-integration/05-proxy/90-kyorux_access_log_spec.lua
+spec/02-integration/05-proxy/91-kyorux_plugin_defaults_spec.lua
+spec/02-integration/05-proxy/92-kyorux_events_resync_spec.lua
+spec/02-integration/05-proxy/93-kyorux_events_resync_cluster_spec.lua
+spec/02-integration/05-proxy/95-kyorux_hop_by_hop_spec.lua
+spec/03-plugins/09-key-auth
+spec/03-plugins/10-basic-auth
+spec/03-plugins/16-jwt
+spec/03-plugins/19-hmac-auth
+spec/03-plugins/25-oauth2
+# Kyorux OIDC plugin (#182): unit and mock-provider specs; the Keycloak spec
+# skips itself unless KYORUX_TEST_KEYCLOAK_URL is set (release tags)
+spec/03-plugins/46-kyorux-oidc
+# AWS SDK (lua-resty-aws, luaexpat for STS XML) used by a bundled plugin
+spec/03-plugins/27-aws-lambda

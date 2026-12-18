@@ -1,0 +1,51 @@
+name: lint
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**.lua"
+      - "spec/**"
+      - "t/**"
+      - ".luacheckrc"
+      - ".gitignore"
+      - "Makefile"
+      - "kyorux/kyorux.mk"
+      - "kyorux/dev/lint.sh"
+      - ".github/workflows/lint.yml"
+      - "!**.md"
+  pull_request:
+    paths:
+      - "**.lua"
+      - "spec/**"
+      - "t/**"
+      - ".luacheckrc"
+      - ".gitignore"
+      - "Makefile"
+      - "kyorux/kyorux.mk"
+      - "kyorux/dev/lint.sh"
+      - ".github/workflows/lint.yml"
+      - "!**.md"
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ${{ vars.KYORUX_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "kyorux-x64"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run lint
+        run: |
+          docker run --rm --volume "$PWD:/src:ro" --workdir /src ubuntu:24.04 bash -euc '
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              build-essential ca-certificates curl git liblua5.4-dev lua5.4 luarocks unzip
+            git config --global --add safe.directory /src
+            luarocks --lua-version=5.4 install luacheck 1.2.0-1
+            make lint
+          '

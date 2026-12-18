@@ -1,0 +1,22 @@
+apiVersion: v2
+name: kyorux
+description: Kyorux API Gateway with Kong Ingress Controller and optional KyUI
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
+kubeVersion: ">=1.27.0-0"
+home: https://kyorux.com
+sources:
+  - https://github.com/kyoruxhq/kyorux-gateway
+maintainers:
+  - name: Kyorux
+    email: hello@kyorux.com
+annotations:
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/links: |
+    - name: Documentation
+      url: https://kyorux.com/docs/
+dependencies:
+  - name: ingress
+    version: 0.24.0
+    repository: https://charts.konghq.com

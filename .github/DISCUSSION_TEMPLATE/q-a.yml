@@ -1,0 +1,22 @@
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: Describe your goal and where you are stuck.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Kyorux version or image digest
+  - type: input
+    id: deployment
+    attributes:
+      label: Deployment
+      description: Include the deployment mode, platform, and architecture if relevant.
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?
+      description: Include what happened and any relevant errors. Redact secrets and sensitive details.

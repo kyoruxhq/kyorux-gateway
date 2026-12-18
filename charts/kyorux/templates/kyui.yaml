@@ -1,0 +1,158 @@
+{{- if .Values.kyui.enabled }}
+{{- $kyui := .Values.kyui }}
+{{- $name := include "kyorux.kyui.name" . }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  KYUI_COOKIE_SECURE: {{ $kyui.cookieSecure | quote }}
+  KYUI_KYORUX_URL: {{ include "kyorux.kyui.adminURL" . | quote }}
+  KYUI_KYORUX_TLS_INSECURE: {{ $kyui.admin.tlsInsecure | quote }}
+  {{- with $kyui.bootstrapAdminEmail }}
+  KYUI_BOOTSTRAP_ADMIN_EMAIL: {{ . | quote }}
+  {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{ include "kyorux.kyui.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{ include "kyorux.kyui.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ include "kyorux.kyui.labels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%v|%s|%v|%s" $kyui.cookieSecure (include "kyorux.kyui.adminURL" .) $kyui.admin.tlsInsecure $kyui.bootstrapAdminEmail | sha256sum }}
+    spec:
+      serviceAccountName: {{ $name }}
+      {{- with $kyui.image.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kyui
+          image: {{ printf "%s:%s" $kyui.image.repository $kyui.image.tag | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: {{ $name }}
+          env:
+            - name: KYUI_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $kyui.database.existingSecret | quote }}
+                  key: {{ $kyui.database.key | quote }}
+            - name: KYUI_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $kyui.existingSecret | quote }}
+                  key: KYUI_MASTER_KEY
+            {{- if $kyui.bootstrapAdminEmail }}
+            - name: KYUI_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $kyui.existingSecret | quote }}
+                  key: KYUI_BOOTSTRAP_ADMIN_PASSWORD
+            {{- end }}
+            - name: KYUI_KYORUX_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $kyui.existingSecret | quote }}
+                  key: KYUI_KYORUX_TOKEN
+                  optional: true
+            {{- if $kyui.admin.caSecret }}
+            - name: NODE_EXTRA_CA_CERTS
+              value: /etc/kyui/admin-ca/ca.crt
+          volumeMounts:
+            - name: admin-ca
+              mountPath: /etc/kyui/admin-ca
+              readOnly: true
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            tcpSocket:
+              port: http
+          startupProbe:
+            tcpSocket:
+              port: http
+            failureThreshold: 30
+            periodSeconds: 5
+          resources: {{ toYaml $kyui.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+      {{- with $kyui.admin.caSecret }}
+      volumes:
+        - name: admin-ca
+          secret:
+            secretName: {{ . | quote }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  type: ClusterIP
+  selector: {{ include "kyorux.kyui.labels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+{{- if $kyui.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  {{- with $kyui.ingress.annotations }}
+  annotations: {{ toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $kyui.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $kyui.ingress.host | quote }}]
+      secretName: {{ $kyui.ingress.tlsSecret | quote }}
+  rules:
+    - host: {{ $kyui.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}
+                port:
+                  name: http
+{{- end }}
+{{- end }}

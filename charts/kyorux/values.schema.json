@@ -1,0 +1,87 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "kyui": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": { "type": "string", "minLength": 1 },
+            "tag": { "type": "string", "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$" },
+            "pullSecrets": { "type": "array", "items": { "$ref": "#/definitions/secretName" } }
+          }
+        },
+        "existingSecret": { "$ref": "#/definitions/secretName" },
+        "bootstrapAdminEmail": { "type": "string" },
+        "cookieSecure": { "type": "boolean" },
+        "admin": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": { "type": "string", "pattern": "^(https?://[^/@?# ]+(/[^?# ]*)?)?$" },
+            "tlsInsecure": { "type": "boolean" },
+            "caSecret": { "$ref": "#/definitions/secretName" }
+          }
+        },
+        "database": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": { "$ref": "#/definitions/secretName" },
+            "key": { "type": "string", "pattern": "^[-.A-Za-z0-9_]+$" }
+          }
+        },
+        "postgresql": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" }
+          }
+        },
+        "ingress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "className": { "type": "string" },
+            "host": { "type": "string" },
+            "tlsSecret": { "$ref": "#/definitions/secretName" },
+            "annotations": { "type": "object", "additionalProperties": { "type": "string" } }
+          },
+          "if": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] },
+          "then": {
+            "required": ["host", "tlsSecret"],
+            "properties": {
+              "host": { "minLength": 1 },
+              "tlsSecret": { "minLength": 1 }
+            }
+          }
+        },
+        "resources": { "type": "object" }
+      },
+      "if": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] },
+      "then": {
+        "required": ["image", "existingSecret", "database"],
+        "properties": {
+          "image": {
+            "required": ["tag"],
+            "properties": { "tag": { "minLength": 1 } }
+          },
+          "existingSecret": { "minLength": 1 },
+          "database": {
+            "required": ["existingSecret"],
+            "properties": { "existingSecret": { "minLength": 1 } }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "secretName": { "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$" }
+  }
+}

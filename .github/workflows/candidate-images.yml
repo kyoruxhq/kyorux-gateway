@@ -1,0 +1,148 @@
+name: Native candidate images
+
+on:
+  workflow_call:
+    inputs:
+      candidate_sha:
+        description: Full commit SHA containing the approved Kyorux version
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+
+jobs:
+  build:
+    name: Native candidate (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: [ubuntu-24.04]
+          - arch: arm64
+            runner: [ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PLATFORM_ARCH: ${{ matrix.arch }}
+      LOCAL_IMAGE: kyorux:candidate-${{ github.run_id }}-${{ github.run_attempt }}
+      KYORUX_CANDIDATE: "true"
+      BAZEL_JOBS: "4"
+    steps:
+      - name: Require an exact revision and native Docker
+        run: |
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(docker version --format '{{.Server.Arch}}')" = "$PLATFORM_ARCH"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+
+      - name: Build with isolated caches and check release metadata
+        run: |
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          python3 kyorux/dev/release-version.py --check
+          docker build --pull --no-cache -f kyorux/dev/Dockerfile.builder -t kyorux-builder:bookworm .
+          kyorux/dev/build-image.sh "$LOCAL_IMAGE"
+          version="$(python3 kyorux/dev/release-version.py --image-version --candidate)"
+          identity="$(docker image inspect "$LOCAL_IMAGE" --format '{{.Os}}/{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.version"}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "io.kyorux.build-cache"}}')"
+          test "$identity" = "linux/$PLATFORM_ARCH $version $CANDIDATE_SHA isolated"
+          printf 'CANDIDATE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+
+      - name: Smoke, Go plugin and decK tests
+        run: |
+          kyorux/test/smoke.sh "$LOCAL_IMAGE"
+          kyorux/test/go-plugin-e2e.sh "$LOCAL_IMAGE"
+          kyorux/test/deck-e2e.sh "$LOCAL_IMAGE" encrypt
+          kyorux/test/deck-e2e.sh "$LOCAL_IMAGE" hash
+
+      - name: Trivy
+        run: kyorux/test/scan-image.sh "$LOCAL_IMAGE"
+
+      - name: Push the tested platform image to GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rmdir "$DOCKER_CONFIG" 2>/dev/null || true' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          ref="$IMAGE:candidate-${CANDIDATE_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$PLATFORM_ARCH"
+          docker tag "$LOCAL_IMAGE" "$ref"
+          docker push "$ref"
+          digest_ref="$(docker image inspect "$ref" --format '{{range .RepoDigests}}{{println .}}{{end}}' | awk -v prefix="$IMAGE@sha256:" 'index($0, prefix)==1 {print; exit}')"
+          [[ "$digest_ref" =~ @sha256:[0-9a-f]{64}$ ]]
+          printf '%s\n' "$digest_ref" > "$RUNNER_TEMP/$PLATFORM_ARCH.ref"
+          printf '%s\n' "$CANDIDATE_VERSION" > "$RUNNER_TEMP/$PLATFORM_ARCH.version"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/${{ matrix.arch }}.ref
+            ${{ runner.temp }}/${{ matrix.arch }}.version
+          retention-days: 14
+          overwrite: true
+
+  index:
+    name: Assemble and verify candidate OCI index
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: candidate-*
+          merge-multiple: true
+          path: candidate
+
+      - name: Assemble the tested digests and record evidence
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rmdir "$DOCKER_CONFIG" 2>/dev/null || true' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          amd64="$(cat candidate/amd64.ref)"
+          arm64="$(cat candidate/arm64.ref)"
+          version="$(cat candidate/amd64.version)"
+          test "$version" = "$(cat candidate/arm64.version)"
+          for ref in "$amd64" "$arm64"; do
+            test "${ref%@*}" = "$IMAGE"
+            [[ "${ref#*@}" =~ ^sha256:[0-9a-f]{64}$ ]]
+          done
+          index="$IMAGE:candidate-${CANDIDATE_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker buildx imagetools create --tag "$index" "$amd64" "$arm64"
+          index_digest="$(docker buildx imagetools inspect "$index" | awk '/^Digest:/ {print $2; exit}')"
+          [[ "$index_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect "$IMAGE@$index_digest" --raw > candidate/index.json
+          jq -e --arg amd "${amd64#*@}" --arg arm "${arm64#*@}" '
+            (.manifests | length) == 2 and
+            ([.manifests[] | [.platform.os, .platform.architecture, .digest]] | sort) ==
+            [["linux", "amd64", $amd], ["linux", "arm64", $arm]]
+          ' candidate/index.json >/dev/null
+          {
+            printf 'Version: %s\n' "$version"
+            printf 'Source SHA: %s\n' "$CANDIDATE_SHA"
+            printf 'Candidate tag: %s\n' "$index"
+            printf 'OCI index: %s@%s\n' "$IMAGE" "$index_digest"
+            printf 'linux/amd64: %s\n' "$amd64"
+            printf 'linux/arm64: %s\n' "$arm64"
+          } | tee candidate/evidence.txt "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-evidence
+          path: candidate/
+          retention-days: 14
+          overwrite: true

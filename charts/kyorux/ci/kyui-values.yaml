@@ -1,0 +1,15 @@
+kyui:
+  enabled: true
+  image:
+    tag: sha-render-test
+    pullSecrets: [registry]
+  existingSecret: kyui-settings
+  bootstrapAdminEmail: admin@example.test
+  admin:
+    caSecret: gateway-ca
+  database:
+    existingSecret: kyui-database
+  ingress:
+    enabled: true
+    host: console.example.test
+    tlsSecret: console-tls

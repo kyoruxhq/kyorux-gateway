@@ -1,0 +1,137 @@
+# Kyorux on Kubernetes (Helm + Kong Ingress Controller)
+
+Kyorux provides its own Helm chart with optional KyUI. You can also run
+Kyorux with Kong's official Helm chart (`kong/ingress`, which deploys Kong
+Ingress Controller and the gateway) by swapping the gateway image. Validated
+with chart 0.24.0, KIC 3.5 and Kubernetes 1.37 in kind: image swap,
+KIC with its own token, emergency token, audit log on stdout.
+
+## Install with the Kyorux chart
+
+From the Kyorux gateway repository root:
+
+```bash
+helm repo add kong https://charts.konghq.com
+helm dependency build charts/kyorux
+helm upgrade --install kyorux charts/kyorux -n kyorux --create-namespace
+```
+
+The chart installs Kyorux and Kong Ingress Controller. The Admin API stays
+inside the cluster. See the [chart guide](https://github.com/kyoruxhq/kyorux-gateway/tree/main/charts/kyorux)
+for image access, Admin API authentication, KyUI and migration from Kong's
+ingress chart.
+
+## Alternative: use Kong's ingress chart
+
+### 1. Swap the image (drop-in)
+
+```bash
+helm repo add kong https://charts.konghq.com
+helm install kong kong/ingress -n kong --create-namespace \
+  -f kyorux/k8s/values-dropin.yaml
+```
+
+[`values-dropin.yaml`](../../kyorux/k8s/values-dropin.yaml) only changes the
+gateway image. Everything works as with Kong: KIC discovers the gateway, pushes
+the configuration (`POST /config`) and traffic flows.
+
+Two notes:
+
+- Keep `image.effectiveSemver: 3.9.4` for Kyorux tags, including
+  `main`, `sha-...` and version tags such as `1.0.0`. The chart needs
+  the Kong compatibility version because Kyorux versions are independent.
+  See the [version matrix](../compatibility.md#release-version-matrix).
+- Kyorux logs, on every start, `Admin API exposed on 0.0.0.0:8444 without
+  authentication`: the chart exposes the Admin API on the pod IP for KIC. It
+  is a warning, not an error (`kyorux_admin_exposure = warn`, the default).
+
+### 2. Give KIC its own token first (no downtime)
+
+Use **one token per client** (KIC, CI, people): the audit log then says who
+made each change, and each token can be rotated or revoked alone.
+
+Generate KIC's token with the Kyorux image. It prints the token once and the
+hashed line for the gateway:
+
+```bash
+docker run --rm --entrypoint kong ghcr.io/kyoruxhq/kyorux-gateway:main \
+  kyorux admin-token --name kic --role rw
+
+kubectl -n kong create secret generic kyorux-kic-token --from-literal=token=<token>
+```
+
+Put the hashed line (`kic:rw:<sha256>`) in
+[`values-auth.yaml`](../../kyorux/k8s/values-auth.yaml) under
+`kyorux_admin_auth_tokens`. It is a hash, not a secret: it can live in your
+values or a ConfigMap. Then roll it out with authentication still **off**:
+
+```bash
+helm upgrade kong kong/ingress -n kong -f kyorux/k8s/values-auth.yaml \
+  --set gateway.env.kyorux_admin_auth=off
+```
+
+KIC now sends `Kong-Admin-Token` on every call; the gateway ignores it while
+authentication is off. Wait until both deployments have rolled out.
+
+#### Emergency token (optional)
+
+`values-auth.yaml` also reads an optional Secret `kyorux-admin-token` as the
+environment token (`kyorux_admin_auth_token`, audited as `env`). Keep it in your
+secrets manager for emergencies only: never give it to KIC or CI, and alert
+when `"token":"env"` appears in the audit log.
+
+### 3. Turn authentication on
+
+```bash
+helm upgrade kong kong/ingress -n kong -f kyorux/k8s/values-auth.yaml
+```
+
+Doing steps 2 and 3 in a single upgrade also works, but during the rollout the
+old KIC pod (without the token) gets 401 from the new gateway pods, and the new
+gateway pods only become ready once the new KIC pushes their configuration.
+
+#### Checks
+
+```bash
+# KIC syncs with the token
+kubectl -n kong logs deploy/kong-controller | grep "Successfully synced"
+
+# writes by KIC are audited under its own name
+kubectl -n kong logs deploy/kong-gateway -c proxy | grep kyorux.admin_audit | grep '"token":"kic"'
+
+# the Admin API rejects requests without the token
+kubectl -n kong port-forward deploy/kong-gateway 8444:8444 &
+curl -sk -o /dev/null -w '%{http_code}\n' https://localhost:8444/services                 # 401
+curl -sk -o /dev/null -w '%{http_code}\n' -H "Kong-Admin-Token: $TOKEN" https://localhost:8444/services  # 200
+```
+
+The audit lines go to the pod logs, so the cluster's log agent ships them; see
+[shipping the audit log](admin-audit-log.md).
+
+### 4. Optional: strict mode
+
+Once every client sends the token, set `gateway.env.kyorux_admin_exposure: error`
+so a gateway with authentication accidentally turned off refuses to start
+instead of only logging a warning.
+
+## Rotating KIC's token (no downtime)
+
+1. Generate a new token named `kic-2` and add its line next to `kic` in
+   `kyorux_admin_auth_tokens`; upgrade the gateway.
+2. Update the `kyorux-kic-token` Secret with the new token and restart KIC
+   (`kubectl -n kong rollout restart deploy/kong-controller`).
+3. Check the audit log shows `kic-2`, then remove the `kic` line and upgrade.
+
+If a token leaks, remove its line and upgrade: only that client is affected.
+See [Admin API authentication](https://kyorux.com/docs/security/admin-api-auth/)
+for token setup and client headers.
+
+## Example workload
+
+[`kyorux/k8s/demo.yaml`](../../kyorux/k8s/demo.yaml): an nginx backend, an
+Ingress with `key-auth` and a consumer. With the proxy port-forwarded:
+
+```bash
+curl -i -H 'apikey: alice-secret-key' localhost:18080/echo   # 200
+curl -i localhost:18080/echo                                 # 401
+```

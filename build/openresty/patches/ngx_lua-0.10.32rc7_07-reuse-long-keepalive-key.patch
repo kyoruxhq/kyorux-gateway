@@ -1,0 +1,77 @@
+Kyorux: retain the existing long key when returning a reused connection
+to the cache. Long keys are stored in the connection pool, so allocating a
+new copy after every request retains memory until the connection closes.
+
+diff --git a/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c b/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c
+--- a/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c
++++ b/bundle/ngx_lua-0.10.32rc7/src/ngx_http_lua_balancer.c
+@@ -34,6 +34,7 @@
+ struct ngx_http_lua_balancer_peer_data_s {
+     ngx_uint_t                          keepalive_requests;
+     ngx_msec_t                          keepalive_timeout;
++    u_char                             *cached_host;
+ 
+     void                               *data;
+ 
+@@ -93,7 +94,8 @@
+ static void ngx_http_lua_balancer_dummy_handler(ngx_event_t *ev);
+ static void ngx_http_lua_balancer_close_handler(ngx_event_t *ev);
+ static ngx_connection_t *ngx_http_lua_balancer_get_cached_item(
+-    ngx_http_lua_srv_conf_t *lscf, ngx_peer_connection_t *pc, ngx_str_t *name);
++    ngx_http_lua_srv_conf_t *lscf, ngx_peer_connection_t *pc,
++    ngx_str_t *name, u_char **cached_host);
+ static ngx_uint_t ngx_http_lua_balancer_calc_hash(ngx_str_t *name,
+     struct sockaddr *sockaddr, socklen_t socklen, ngx_addr_t *local);
+ 
+@@ -430,6 +432,7 @@
+     bp->more_tries = 0;
+     bp->keepalive_requests = 0;
+     bp->keepalive_timeout = 0;
++    bp->cached_host = NULL;
+     bp->keepalive = 0;
+     bp->total_tries++;
+ 
+@@ -484,7 +487,8 @@
+             }
+ #endif
+ 
+-            c = ngx_http_lua_balancer_get_cached_item(lscf, pc, &bp->host);
++            c = ngx_http_lua_balancer_get_cached_item(lscf, pc, &bp->host,
++                                                      &bp->cached_host);
+ 
+             if (c) {
+                 ngx_log_debug3(NGX_LOG_DEBUG_HTTP, pc->log, 0,
+@@ -744,7 +748,11 @@
+                     item->host.len = host->len;
+ 
+                 } else {
+-                    item->host.data = ngx_pstrdup(c->pool, host);
++                    item->host.data = bp->cached_host;
++                    if (item->host.data == NULL) {
++                        item->host.data = ngx_pstrdup(c->pool, host);
++                    }
++
+                     if (item->host.data == NULL) {
+                         ngx_http_lua_balancer_close(c);
+ 
+@@ -1495,7 +1503,7 @@
+ 
+ static ngx_connection_t *
+ ngx_http_lua_balancer_get_cached_item(ngx_http_lua_srv_conf_t *lscf,
+-    ngx_peer_connection_t *pc, ngx_str_t *name)
++    ngx_peer_connection_t *pc, ngx_str_t *name, u_char **cached_host)
+ {
+     ngx_uint_t                         hash;
+     ngx_queue_t                       *q;
+@@ -1535,6 +1543,11 @@
+                                 socklen, local->socklen) == 0))
+         {
+             c = item->connection;
++            if (item->host.len > sizeof(item->host_data)) {
++                /* The key's storage lives as long as the connection. */
++                *cached_host = item->host.data;
++            }
++
+             ngx_queue_remove(q);
+             ngx_queue_remove(&item->queue);
+             ngx_queue_insert_head(&lscf->balancer.free, &item->queue);

@@ -1,0 +1,15 @@
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to improve?
+      description: Describe the workflow or problem that prompted the idea.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What change would help?
+      description: Share your idea and any effects you expect for existing Kong Gateway setups.
+    validations:
+      required: true

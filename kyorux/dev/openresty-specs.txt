@@ -1,0 +1,27 @@
+# Specs for OpenResty/nginx upgrades (docs/maintenance/openresty.md).
+# Broader than ci-specs.txt: everything that leans on nginx, ngx_lua and
+# lua-resty-core (proxying, TLS to upstreams, keepalive, stream, gRPC, the
+# PDK, logging). Run with SPLIT=1 on the branch and on main and compare.
+# Takes hours: run it locally before the PR, not on every push.
+spec/01-unit/*
+spec/02-integration/02-cmd
+spec/02-integration/05-proxy
+spec/02-integration/07-sdk
+spec/02-integration/12-stream_api
+spec/02-integration/14-observability
+spec/02-integration/21-request-debug
+spec/02-integration/04-admin_api/30-kyorux_admin_auth_spec.lua
+spec/03-plugins/03-http-log
+spec/03-plugins/09-key-auth
+spec/03-plugins/13-cors
+spec/03-plugins/14-request-termination
+spec/03-plugins/15-response-transformer
+spec/03-plugins/23-rate-limiting
+spec/03-plugins/26-prometheus
+spec/03-plugins/28-grpc-gateway
+spec/03-plugins/31-proxy-cache
+spec/03-plugins/32-grpc-web
+spec/03-plugins/33-serverless-functions
+spec/03-plugins/36-request-transformer
+spec/03-plugins/37-opentelemetry
+spec/03-plugins/38-ai-proxy

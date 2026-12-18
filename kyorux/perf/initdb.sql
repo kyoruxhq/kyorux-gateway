@@ -1,0 +1,2 @@
+CREATE DATABASE kyorux OWNER kong;
+CREATE DATABASE kyoruxenc OWNER kong;

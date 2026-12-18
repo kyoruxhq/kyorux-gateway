@@ -1,0 +1,9 @@
+_format_version: "3.0"
+_info:
+  select_tags:
+    - deck-ro-write
+services:
+  - name: deck-ro-write
+    url: http://127.0.0.1:8100/status
+    tags:
+      - deck-ro-write
