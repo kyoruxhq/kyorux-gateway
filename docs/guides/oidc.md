@@ -227,8 +227,8 @@ Notes for DB-less and hybrid deployments:
 
 ## 2. Log users in (browser)
 
-Browser sign-in is available for early-access evaluation. Rehearse login,
-refresh and logout with your provider and session store before production.
+Rehearse login, refresh and logout with your provider and session store before
+production.
 
 ```yaml
 config:

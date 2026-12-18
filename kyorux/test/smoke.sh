@@ -11,6 +11,12 @@ REPO="$(cd "$DIR/../.." && pwd)"
 CURL_IMAGE="curlimages/curl:8.11.1"
 PYTHON_IMAGE="python:3.12-slim"
 
+CONFIG="$DIR/kong.yml"
+if [[ ! -f "$CONFIG" ]]; then
+  printf 'FAIL: smoke fixture is missing or is not a regular file: %s\n' "$CONFIG" >&2
+  exit 1
+fi
+
 TMP="$(mktemp -d)"
 cleanup() { docker rm -f "$NAME" "$NAME-tokens" >/dev/null 2>&1 || true; rm -rf "$TMP"; }
 trap cleanup EXIT
@@ -19,7 +25,7 @@ fail() { echo "FAIL: $*"; docker logs "$NAME" 2>&1 | tail -50; exit 1; }
 docker run -d --name "$NAME" \
   -e KONG_DATABASE=off \
   -e KONG_DECLARATIVE_CONFIG=/smoke/kong.yml \
-  -v "$DIR/kong.yml:/smoke/kong.yml:ro" \
+  -v "$CONFIG:/smoke/kong.yml:ro" \
   "$IMAGE" >/dev/null
 
 echo "Waiting for Kong..."
