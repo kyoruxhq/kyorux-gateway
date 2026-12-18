@@ -12,6 +12,7 @@ mockserver
 # kong
 nginx_tmp/
 kong*.yml
+!/kyorux/test/kong.yml
 # luacov
 luacov.*
 /doc

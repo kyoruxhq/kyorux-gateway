@@ -3,8 +3,9 @@
 Kyorux runs your Kong Gateway OSS 3.x configuration. It is built on the Kong
 Gateway OSS 3.9.4 codebase and carries the two nginx fixes from [Kong Gateway OSS 3.9.5](https://github.com/Kong/kong/releases/tag/3.9.5).
 Kong 3.9.5 kept the 3.9.4 database migrations. We rehearsed migration and
-rollback from Kong OSS 3.8.0, 3.9.4 and 3.9.5 with early-access Kyorux
-builds. The 3.9.5 rehearsal covered PostgreSQL and DB-less mode on amd64.
+rollback from Kong OSS 3.8.0, 3.9.4 and 3.9.5 using
+Kyorux 1.0 release candidates. The 3.9.5 rehearsal covered PostgreSQL and
+DB-less mode on amd64.
 Rehearse the swap with your routes, plugins, configuration and rollback
 procedure before moving production traffic.
 

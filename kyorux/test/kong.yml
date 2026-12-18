@@ -1,0 +1,13 @@
+_format_version: "3.0"
+
+services:
+  - name: smoke
+    url: http://127.0.0.1:65535
+    routes:
+      - name: smoke-health
+        paths: ["/smoke/health"]
+    plugins:
+      - name: request-termination
+        config:
+          status_code: 200
+          message: ok

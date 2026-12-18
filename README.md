@@ -51,8 +51,8 @@ adds updated dependencies and safer defaults.
   reuse and direct token refresh.
   See the [verified provider integrations](https://kyorux.com/docs/guides/oidc/#verified-provider-integrations)
   for the flows tested with each provider.
-- **KyUI admin console.** [KyUI](https://kyorux.com/docs/kyui/) runs as a separate
-  deployment and is available to evaluate through [early access](https://kyorux.com/early-access/).
+- **KyUI admin console.** [KyUI](https://github.com/kyoruxhq/kyorux-ui) runs as a
+  separate deployment. See the [KyUI documentation](https://kyorux.com/docs/kyui/).
 - **Security maintenance.** Security patches and backports from Kong `master`,
   daily CVE monitoring and a patching target of 72 h for critical CVEs.
 - **Safer defaults.** Anonymous usage reporting and the Admin GUI listener are
@@ -66,9 +66,10 @@ The name Kyorux comes from *kyōryū* (恐竜), Japanese for "dinosaur".
 
 ## Quick start
 
-See [Getting started](https://kyorux.com/docs/getting-started/) for image
-availability and early access. For an existing Kong OSS deployment, follow
-the [migration and rollback guide](docs/guides/migrate-from-kong.md).
+See [Getting started](https://kyorux.com/docs/getting-started/) for the full
+guide. For an existing Kong OSS deployment, follow the
+[migration and rollback guide](docs/guides/migrate-from-kong.md). For
+questions or support, [contact us](https://kyorux.com/contact/).
 
 DB-less, with a declarative configuration file:
 
