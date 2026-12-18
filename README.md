@@ -102,11 +102,11 @@ On Kubernetes, use Kong's official Helm chart and swap the image: see
 ### Image provenance
 
 Every image is built from source in CI, scanned with Trivy and shipped with an
-SPDX SBOM. Images signed with keyless cosign (recorded in a public
+SPDX SBOM. Release images are signed with keyless cosign from this repository (recorded in a public
 transparency log) can be verified with:
 
 ```bash
-cosign verify ghcr.io/kyoruxhq/kyorux-gateway:main \
+cosign verify ghcr.io/kyoruxhq/kyorux-gateway:1.0.0 \
   --certificate-identity-regexp 'https://github.com/kyoruxhq/kyorux-gateway/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
