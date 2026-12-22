@@ -21,7 +21,7 @@ class SigningTargetTest(unittest.TestCase):
         self.root = Path(workspace.name)
         skopeo = self.root / "skopeo"
         skopeo.write_text('''#!/bin/sh
-[ "$*" = "inspect --raw docker://ghcr.io/kyoruxhq/kyorux-gateway:1.0.1" ] || exit 2
+[ "$*" = "inspect --raw docker://ghcr.io/kyoruxhq/kyorux-gateway:$VERSION" ] || exit 2
 printf '%s' "$MANIFEST"
 exit "$REGISTRY_STATUS"
 ''')
@@ -38,8 +38,10 @@ exit "$REGISTRY_STATUS"
                               capture_output=True, text=True)
 
     def test_published_version_matches_digest(self):
-        result = self.validate()
-        self.assertEqual(result.returncode, 0, result.stderr)
+        for version in ("1.0.1", "2.0.0-beta.1"):
+            with self.subTest(version=version):
+                result = self.validate(version=version)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_other_digest_is_rejected(self):
         result = self.validate(digest="sha256:" + "a" * 64)
@@ -50,7 +52,7 @@ exit "$REGISTRY_STATUS"
         self.assertNotEqual(self.validate(registry_status="1").returncode, 0)
 
     def test_invalid_inputs_are_rejected(self):
-        for kwargs in ({"version": "main"}, {"version": "sha-1234"},
+        for kwargs in ({"version": "main"}, {"version": "sha-1234"}, {"version": "2.0.0-beta"},
                        {"digest": "1.0.1"}):
             with self.subTest(kwargs=kwargs):
                 self.assertNotEqual(self.validate(**kwargs).returncode, 0)
