@@ -1260,8 +1260,8 @@ end
 -- the login's own absolute deadline. With cookie storage they live in the
 -- kyorux_oidc_state dictionary, which never evicts (state.lua); with Redis
 -- storage in Redis, which must not evict them either (maxmemory-policy
--- noeviction). A record that cannot be written is an outage: nothing
--- reports a login as ended when it is not.
+-- noeviction). Each login has at most one record, with a lifetime bounded
+-- by its original absolute deadline.
 local function login_key(conf, user)
   return "revoked|" .. sha256_hex(audience(conf) .. "|" .. tostring(user.lid or user.n))
 end
@@ -1279,6 +1279,8 @@ end
 _M._login_deadline = login_deadline
 
 
+local last_state_warning = 0
+
 local function revoke_login(conf, user)
   local ttl = login_deadline(conf, user) - ngx.time() + 5
   if ttl <= 5 then
@@ -1287,7 +1289,15 @@ local function revoke_login(conf, user)
   if conf.session_storage == "redis" then
     return coord.set(conf, login_key(conf, user), "1", ttl)
   end
-  return state.write("set", login_key(conf, user), true, ttl)
+  local ok, err = state.write("set", login_key(conf, user), true, ttl)
+  local dict = ngx.shared[state.DICT]
+  local now = ngx.time()
+  -- free_space measures free slab pages, a conservative capacity estimate.
+  if dict and now - last_state_warning >= 60 and dict:free_space() <= dict:capacity() * 0.2 then
+    last_state_warning = now
+    log.warn("kyorux_oidc_state has less than 20% free slab space; consider increasing its size")
+  end
+  return ok, err
 end
 
 
@@ -1514,6 +1524,25 @@ function _M.callback(conf)
     return nil, vkind, verr
   end
 
+  -- Count only verified logins, across routes for the same issuer, client
+  -- and subject. The counter expires one minute after its first increment.
+  -- Keep it in the evictable cache, apart from the logout records.
+  local limit = conf.session_login_rate_limit or 20
+  if limit > 0 then
+    local key = "login-rate|" .. sha256_hex(conf.issuer .. "\0" .. conf.client_id .. "\0" .. claims.sub)
+    local dict = ngx.shared[SHM]
+    local count, err
+    if dict then
+      count, err = dict:incr(key, 1, 0, 60)
+    end
+    if not count then
+      log.warn("cannot count the login: ", err or "OIDC cache unavailable")
+    elseif count > limit then
+      return respond(429, { ["Cache-Control"] = "no-store", ["Retry-After"] = "60" },
+                     { message = "Too many logins; try again in a minute" })
+    end
+  end
+
   -- A new login starts a new session (new creation time, so a full
   -- absolute timeout); an older one in the browser is ended first, also
   -- one this route's timeouts no longer accept, so with Redis its record is
@@ -1529,12 +1558,12 @@ function _M.callback(conf)
     return nil, gopened_or_kind, gerr
   end
   if opened_or_kind then
-    -- the previous login ends everywhere, not only this copy of its cookie
+    -- Record the previous login's end for every copy of its cookie.
     local previous = old:get("u")
     if type(previous) == "table" then
       local rok, rerr = revoke_login(conf, previous)
       if not rok then
-        return unavailable("cannot record the end of the previous login: " .. tostring(rerr))
+        log.warn("cannot record the end of the previous login: ", rerr)
       end
     end
     local dok, derr = old:destroy()
@@ -1547,7 +1576,7 @@ function _M.callback(conf)
     if held then
       local rok, rerr = revoke_login(conf, held)
       if not rok then
-        return unavailable("cannot record the end of the previous login: " .. tostring(rerr))
+        log.warn("cannot record the end of the previous login: ", rerr)
       end
     end
   end
@@ -2013,13 +2042,17 @@ end
 -- Ends this instance's session and its grant (either may be nil, or not
 -- open); other instances' sessions stay.
 local function end_session(session, grant)
+  local first_err
   for _, s in ipairs({ grant or false, session or false }) do
     if s and s.state == "open" then
       local ok, err = s:logout()
       if not ok then
-        return nil, err
+        first_err = first_err or err or "session logout failed"
       end
     end
+  end
+  if first_err then
+    return nil, first_err
   end
   return true
 end
@@ -2179,17 +2212,19 @@ function _M.authenticate(conf)
         end
         user, access_token = new, new.at
       elseif kind == "rejected" then
-        -- the whole login ends, like a logout: other copies of its cookie
-        -- stop working too, on every route that shares the session
+        -- End the login, like a logout, and record its end for every copy
+        -- of its cookie.
         local rok, rerr = revoke_login(conf, user)
         if not rok then
-          return unavailable("refresh rejected (" .. tostring(err)
-                             .. "), and the end of the login cannot be recorded: " .. tostring(rerr))
+          log.warn("cannot record the end of the rejected login: ", rerr)
         end
         log.info("refresh rejected, session ended: ", err)
         local ok, lerr = end_session(session, grant)
         if not ok then
           log.warn("cannot end the session: ", lerr)
+          clear_cookie(conf, cookie_name(conf))
+          clear_cookie(conf, cookie_name(conf) .. GRANT_COOKIE_SUFFIX)
+          clear_cookie(conf, lid_cookie_name(conf))
         end
         return unauthenticated(conf)
       elseif kind == "superseded" then
@@ -2534,14 +2569,14 @@ function _M.logout(conf)
   end
   local user = merged(login, gopened_or_kind and grant:get("g"))
 
-  -- first of all, every copy of this login's cookie and a refresh in
-  -- progress end; if that cannot be recorded, nothing else happens and the
-  -- browser can try again (a logout is never reported when it did not
-  -- happen)
+  -- End every copy of the login when possible. Even if recording fails,
+  -- continue ending the local session and clearing the browser's cookies.
+  local record_failed
   if login then
     local tok, terr = revoke_login(conf, login)
     if not tok then
-      return unavailable("cannot record the logout: " .. tostring(terr))
+      record_failed = true
+      log.warn("cannot record the logout: ", terr)
     end
   end
 
@@ -2575,22 +2610,24 @@ function _M.logout(conf)
 
   local ok, err = end_session(opened_or_kind and session, gopened_or_kind and grant)
   if not ok then
-    if conf.session_storage == "redis" then
-      return unavailable("cannot end the session: " .. tostring(err))
-    end
-    return failed("cannot end the session: " .. tostring(err))
+    log.warn("cannot end the session: ", err)
   end
   -- cookies that no longer open at all (another secret, tampered, or their
   -- Redis record is gone)
-  if not opened_or_kind then
+  if not ok or not opened_or_kind then
     clear_cookie(conf, cookie_name(conf))
   end
-  if not gopened_or_kind then
+  if not ok or not gopened_or_kind then
     clear_cookie(conf, cookie_name(conf) .. GRANT_COOKIE_SUFFIX)
   end
   clear_cookie(conf, lid_cookie_name(conf))
 
   local headers = { ["Cache-Control"] = "no-store" }
+  local partial_logout
+  if record_failed or not ok then
+    headers["X-Kyorux-Logout-Status"] = "partial"
+    partial_logout = { message = "Browser logged out; other copies of the session may remain valid" }
+  end
   local end_session_uri = end_session_endpoint(conf, discovery)
   if type(end_session_uri) == "string" and end_session_uri ~= "" then
     local args = { [presets.get(conf, "logout_client_id_param")] = conf.client_id }
@@ -2601,7 +2638,10 @@ function _M.logout(conf)
       args.id_token_hint = user.idr
     end
     headers.Location = end_session_uri .. (find(end_session_uri, "?", 1, true) and "&" or "?") .. encode_args(args)
-    return respond(302, headers)
+    return respond(302, headers, partial_logout)
+  end
+  if partial_logout then
+    return respond(not ok and conf.session_storage ~= "redis" and 500 or 503, headers, partial_logout)
   end
   if user and conf.provider == "cognito" and discovery then
     log.warn("no end_session_endpoint: the provider session was not ended; "

@@ -3,6 +3,7 @@ local timestamp = require "kong.tools.timestamp"
 local policies = require "kong.plugins.rate-limiting.policies"
 local kong_meta = require "kong.meta"
 local pdk_private_rl = require "kong.pdk.private.rate_limiting"
+local normalize_path = require("kong.tools.uri").normalize
 
 
 local kong = kong
@@ -57,6 +58,18 @@ RateLimitingHandler.VERSION = kong_meta.version
 RateLimitingHandler.PRIORITY = 910
 
 
+-- Kyorux: use the router's normalization for both paths. Also group path
+-- spellings commonly treated as equivalent by upstream applications.
+local function canonical_path(path)
+  path = normalize_path(path, true)
+  path = path:gsub("%%3[Bb]", ";"):gsub(";[^/]*", "")
+  path = path:gsub("%%2[Ff]", "/")
+  -- Removing segment parameters can expose dot segments or extra slashes.
+  path = normalize_path(path, true):gsub("/+$", "")
+  return path == "" and "/" or path
+end
+
+
 local function get_identifier(conf)
   local identifier
 
@@ -79,6 +92,12 @@ local function get_identifier(conf)
     local req_path = kong.request.get_path()
     if req_path == conf.path then
       identifier = req_path
+    elseif conf.path_mismatch == "skip" then
+      -- Kyorux: equivalent paths share the configured path's counter.
+      if canonical_path(req_path) ~= canonical_path(conf.path) then
+        return nil, true
+      end
+      identifier = conf.path
     end
   end
 
@@ -127,7 +146,12 @@ function RateLimitingHandler:access(conf)
   local current_timestamp = time() * 1000
 
   -- Consumer is identified by ip address or authenticated_credential id
-  local identifier = get_identifier(conf)
+  local identifier, skip = get_identifier(conf)
+  -- Kyorux: no usage lookup, headers or increment for skipped requests.
+  if skip then
+    return
+  end
+
   local fault_tolerant = conf.fault_tolerant
 
   -- Load current metric for configured period

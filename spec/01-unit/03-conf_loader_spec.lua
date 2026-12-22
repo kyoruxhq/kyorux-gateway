@@ -503,7 +503,7 @@ describe("Configuration loader", function()
     it("are injected when the plugin is loaded", function()
       local conf = assert(conf_loader(nil, { plugins = "bundled" }))
       assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc 5m"))
-      assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 2m"))
+      assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 16m"))
       -- refresh locks apart from the logout records (#228)
       assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_locks 1m"))
     end)
@@ -513,7 +513,7 @@ describe("Configuration loader", function()
         nginx_http_lua_shared_dict = "kyorux_oidc_state 8m",
       }))
       assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 8m"))
-      assert.False(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 2m"))
+      assert.False(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 16m"))
       assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc 5m"))
     end)
     it("see a declaration after another dictionary in the same value", function()
@@ -521,7 +521,7 @@ describe("Configuration loader", function()
         plugins = "bundled",
         nginx_http_lua_shared_dict = "custom 1m; lua_shared_dict kyorux_oidc_state 8m",
       }))
-      assert.False(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 2m"))
+      assert.False(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 16m"))
       assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc 5m"))
     end)
     it("see a declaration before another dictionary in the same value", function()
@@ -529,7 +529,7 @@ describe("Configuration loader", function()
         plugins = "bundled",
         nginx_http_lua_shared_dict = "kyorux_oidc_state 8m; lua_shared_dict custom 1m",
       }))
-      assert.False(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 2m"))
+      assert.False(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 16m"))
       assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc 5m"))
     end)
     it("see a quoted zone name", function()
@@ -537,14 +537,14 @@ describe("Configuration loader", function()
         plugins = "bundled",
         nginx_http_lua_shared_dict = [["kyorux_oidc_state" 8m]],
       }))
-      assert.False(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 2m"))
+      assert.False(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 16m"))
     end)
     it("are not taken for a zone whose name only ends like theirs", function()
       local conf = assert(conf_loader(nil, {
         plugins = "bundled",
         nginx_http_lua_shared_dict = "tenant-kyorux_oidc_state 8m",
       }))
-      assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 2m"))
+      assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 16m"))
       assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc 5m"))
     end)
     it("are not taken for a longer name that contains theirs", function()
@@ -553,12 +553,12 @@ describe("Configuration loader", function()
         nginx_http_lua_shared_dict = "kyorux_oidc_x 1m",
       }))
       assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc 5m"))
-      assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 2m"))
+      assert.True(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 16m"))
     end)
     it("are not injected when the plugin is not loaded", function()
       local conf = assert(conf_loader(nil, { plugins = "off" }))
       assert.False(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc 5m"))
-      assert.False(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 2m"))
+      assert.False(search_directive(conf.nginx_http_directives, "lua_shared_dict", "kyorux_oidc_state 16m"))
     end)
   end)
 
@@ -1848,6 +1848,24 @@ describe("Configuration loader", function()
     end)
   end)
 
+  -- Kyorux: readiness has no additional deadline by default.
+  describe("kyorux_readiness_pg_timeout", function()
+    it("keeps the readiness budget independent of pg_timeout", function()
+      assert.equal(0, assert(conf_loader()).kyorux_readiness_pg_timeout)
+      local conf = assert(conf_loader(nil, { kyorux_readiness_pg_timeout = "4000" }))
+      assert.equal(4000, conf.kyorux_readiness_pg_timeout)
+      assert.equal(5000, conf.pg_timeout)
+    end)
+
+    it("rejects invalid millisecond budgets", function()
+      for _, value in ipairs({ -1, 0.5, "invalid", 2147483648 }) do
+        local conf, err = conf_loader(nil, { kyorux_readiness_pg_timeout = value })
+        assert.is_nil(conf)
+        assert.matches("kyorux_readiness_pg_timeout", err, nil, true)
+      end
+    end)
+  end)
+
   describe("pg_semaphore options", function()
     it("rejects a pg_max_concurrent_queries with a negative number", function()
       local conf, err = conf_loader(nil, {
@@ -2304,10 +2322,13 @@ describe("Configuration loader", function()
     it("replaces sensitive settings", function()
       local conf = assert(conf_loader(nil, {
         pg_password = "hide_me",
+        request_debug_token = "fixture-debug-token", -- Kyorux: request debugging credential
       }))
 
       local purged_conf = conf_loader.remove_sensitive(conf)
       assert.not_equal("hide_me", purged_conf.pg_password)
+      assert.equal("******", purged_conf.request_debug_token)
+      assert.equal("fixture-debug-token", conf.request_debug_token)
     end)
 
     it("replaces sensitive vault resolved settings", function()

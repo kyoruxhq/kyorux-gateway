@@ -344,7 +344,7 @@ Kyorux changes some defaults that are unsafe in Kong. One setting restores all
 of Kong's plugin defaults at once:
 
 ```bash
-KONG_KYORUX_PLUGIN_DEFAULTS=kong   # behave exactly like Kong 3.9.4
+KONG_KYORUX_PLUGIN_DEFAULTS=kong   # select Kong-compatible plugin defaults
 ```
 
 Use it to migrate first and harden later, plugin by plugin.
@@ -356,6 +356,22 @@ Use it to migrate first and harden later, plugin by plugin.
 | Credentials forwarded to the upstream (`hide_credentials` in `key-auth`, `basic-auth`, `hmac-auth`, `oauth2`, `ldap-auth`) | Forwarded | Removed; the upstream gets `X-Consumer-Username`, `X-Consumer-ID`, `X-Credential-Identifier` | Upstreams that read the key or `Authorization` header themselves | `hide_credentials: false` on the plugin, or `KONG_KYORUX_PLUGIN_DEFAULTS=kong` |
 | `hmac-auth` algorithms | `hmac-sha1` allowed | `hmac-sha256`, `hmac-sha384`, `hmac-sha512` | Clients signing with SHA-1 get 401 | `algorithms` including `hmac-sha1`, or `KONG_KYORUX_PLUGIN_DEFAULTS=kong` |
 | `hmac-auth` must sign the date and the target (new `require_signed_date`, `require_signed_target`) | Client chooses what to sign | `date` or `x-date`, and `@request-target` or `request-line`, must be signed | Clients signing only the date, or only the path | `require_signed_date: false` / `require_signed_target: false`, or `KONG_KYORUX_PLUGIN_DEFAULTS=kong` |
+| `proxy-cache` authorization policy (`respect_authorization`) | Caching with `cache_control: false` requires no Cache-Control directive | `respect_authorization: true` requires `public`, positive `s-maxage` or `must-revalidate` for requests carrying Authorization or Proxy-Authorization, even with `cache_control: false` | Authenticated routes whose responses omit these directives | `respect_authorization: false` on the plugin, or `KONG_KYORUX_PLUGIN_DEFAULTS=kong`, with `cache_control: false` |
+| `proxy-cache` cookie-setting responses (`cache_set_cookie`) | Cacheable responses include their Set-Cookie headers | `cache_set_cookie: false` skips cookie-setting responses | Routes with cacheable responses that set cookies | `cache_set_cookie: true` on the plugin, or `KONG_KYORUX_PLUGIN_DEFAULTS=kong`, enables caching the body and other headers |
+
+In both modes, `proxy-cache` isolates responses by verified identity, including
+credentials without a Consumer, OAuth2 end users, and authenticated groups and
+scopes. Authorization requests without a verified credential, and credentials
+without stable identifiers, skip the cache. Cookie-setting responses can be
+cached explicitly when their contents are suitable for reuse. Every cached
+response omits Set-Cookie, including in Kong compatibility mode. Anonymous
+public responses continue to use the cache.
+
+The new cache key format applies to existing plugins as well. After upgrading,
+requests populate fresh entries. Previous entries cannot be reused by upgraded
+nodes, and saved cache keys must be refreshed. Upgrade all proxying nodes to
+apply the new behavior throughout a deployment. Remove the two new plugin
+options from configuration files before rolling back to Kong OSS.
 
 When defaults apply, as for any Kong upgrade: plugins that already exist in
 the database keep their stored values; new plugins get the new defaults; a

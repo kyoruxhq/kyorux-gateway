@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   filters:
-    runs-on: ${{ vars.KYORUX_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "kyorux-x64"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.KYORUX_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "kyorux-arm64"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

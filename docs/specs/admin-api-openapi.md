@@ -4,7 +4,7 @@ Status: approved by the owner on 2026-11-20.
 
 ## 1. Problem
 
-`kyorux-web` renders the Admin API reference at `/api/` from an OpenAPI file
+The Kyorux website renders the Admin API reference at `/api/` from an OpenAPI file
 synced from this repo. Today that file is `kong-admin-api.yml`, Kong's spec at
 version 3.4.0: 36 usable operations, no tags, thin schemas, invalid empty
 operation lists, Liquid templates and Wasm filter chains. The site cleans it
@@ -168,9 +168,9 @@ and `openapi-spec-validator`, pinned, installed in the CI step.
 `Kong/developer.konghq.com` at that commit, rewrites `SOURCE.md`, and
 rebuilds. A refresh is its own PR, so the diff of Kong's changes is visible.
 
-## 7. Effect on kyorux-web
+## 7. Effect on the website
 
-After merge, the sync workflow opens a PR in `kyorux-web` with the new file.
+After merge, the sync workflow opens a PR in the website repository with the new file.
 The web build then uses it, the "being updated" notice disappears (it is only
 added for the old file), and the sidebar uses Kong's tags. `cleanSpec` keeps
 running; on this input it removes nothing. Shrinking it is a later cleanup.

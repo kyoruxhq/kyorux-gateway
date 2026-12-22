@@ -2,6 +2,8 @@
 #   docker build -f kyorux/dev/Dockerfile.builder -t kyorux-builder:bookworm .
 FROM debian:bookworm
 ARG BAZELISK_VERSION=v1.20.0
+ARG BAZELISK_SHA256
+COPY kyorux/dev/install-bazelisk.sh /tmp/install-bazelisk.sh
 # lua-resty-lmdb's submodule points at git.openldap.org, which goes down; the
 # last git config sends it to GitHub's LMDB mirror, which has the same commits
 # (git checks out the SHA pinned by the submodule).
@@ -12,8 +14,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
       net-tools procps python3 unzip wget socat zlib1g-dev cpanminus libprotobuf-dev \
  && rm -rf /var/lib/apt/lists/* \
  && arch=$(dpkg --print-architecture) \
- && curl -fsSL -o /usr/local/bin/bazel "https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-${arch}" \
- && chmod +x /usr/local/bin/bazel \
+ && bash /tmp/install-bazelisk.sh "$BAZELISK_VERSION" "$arch" /usr/local/bin/bazel \
  && git config --global --add safe.directory '*' \
  && git config --global url."https://github".insteadOf git://github \
  && git config --global url."https://github.com/LMDB/lmdb.git".insteadOf https://git.openldap.org/openldap/openldap.git

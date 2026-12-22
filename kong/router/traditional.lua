@@ -1,7 +1,7 @@
 local ipmatcher     = require "resty.ipmatcher"
 local lrucache      = require "resty.lrucache"
 local isempty       = require "table.isempty"
-local clone         = require "table.clone"
+local buffer        = require "string.buffer" -- Kyorux: router cache key encoding.
 local clear         = require "table.clear"
 local bit           = require "bit"
 local utils         = require "kong.router.utils"
@@ -18,7 +18,6 @@ local var           = ngx.var
 local ngx_log       = ngx.log
 local ngx_ERR       = ngx.ERR
 local worker_id     = ngx.worker.id
-local concat        = table.concat
 local sort          = table.sort
 local byte          = string.byte
 local upper         = string.upper
@@ -28,7 +27,6 @@ local format        = string.format
 local sub           = string.sub
 local tonumber      = tonumber
 local pairs         = pairs
-local ipairs        = ipairs
 local error         = error
 local type          = type
 local max           = math.max
@@ -214,6 +212,10 @@ local MATCH_SUBRULES = {
 
 
 local EMPTY_T = require("kong.tools.table").EMPTY
+
+
+-- Kyorux: reuse the buffer across lookups on this worker.
+local cache_key_buf = buffer.new(64)
 
 
 local match_route
@@ -1548,6 +1550,11 @@ function _M.new(routes, cache, cache_neg)
                         dst_ip, dst_port,
                         sni, req_headers)
 
+    -- Kyorux: encode request fields in fixed positions before filling defaults.
+    local key = cache_key_buf:reset()
+    key:encode(req_method):encode(req_uri):encode(req_host):encode(req_scheme)
+       :encode(src_ip):encode(src_port):encode(dst_ip):encode(dst_port):encode(sni)
+
     -- input sanitization for matchers
 
     local raw_req_host = req_host
@@ -1572,53 +1579,22 @@ function _M.new(routes, cache, cache_neg)
 
     -- header match
 
-    local headers_key do
-      local headers_count = 0
-      if match_headers then
-        for i = 1, plain_indexes.headers[0] do
-          local name = plain_indexes.headers[i]
-          local value = req_headers[name]
-          if value then
-            if type(value) == "table" then
-              value = clone(value)
-              for i, v in ipairs(value) do
-                value[i] = v:lower()
-              end
-              sort(value)
-              value = concat(value, ", ")
-
-            else
-              value = lower(value)
-            end
-
-            if headers_count == 0 then
-              headers_key = { "|", name, "=", value }
-
-            else
-              headers_key[headers_count + 1] = "|"
-              headers_key[headers_count + 2] = name
-              headers_key[headers_count + 3] = "="
-              headers_key[headers_count + 4] = value
-            end
-
-            headers_count = headers_count + 4
-
-            if not hits.header_name then
-              hits.header_name = name
-              req_category = bor(req_category, MATCH_RULES.HEADER)
-            end
-          end
+    if match_headers then
+      for i = 1, plain_indexes.headers[0] do
+        local name = plain_indexes.headers[i]
+        local value = req_headers[name]
+        -- Kyorux: header slots include absent values and retain value order.
+        key:encode(value)
+        if value and not hits.header_name then
+          hits.header_name = name
+          req_category = bor(req_category, MATCH_RULES.HEADER)
         end
       end
-      headers_key = headers_key and concat(headers_key, nil, 1, headers_count) or ""
     end
 
     -- cache lookup
 
-    local cache_key = req_method .. "|" .. req_uri .. "|" .. req_host
-                                 .. "|" .. src_ip  .. "|" .. src_port
-                                 .. "|" .. dst_ip  .. "|" .. dst_port
-                                 .. "|" .. sni .. headers_key
+    local cache_key = key:get()
     local match_t = cache:get(cache_key)
     if match_t then
       route_match_stat(ctx, "pos")

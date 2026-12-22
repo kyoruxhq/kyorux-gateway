@@ -5,6 +5,76 @@ Kyorux changes relative to Kong Gateway 3.9.4. Kong's changelog is in
 
 ## Unreleased
 
+## 1.0.2 - 2026-12-22
+
+Includes the changes prepared for 1.0.1, which was not published.
+
+- **Security:** update the Wolfi runtime base to glibc 2.44-r38 for
+  CVE-2026-136270 on amd64 and arm64.
+- Improve atc-router parsing robustness for `router_flavor = expressions`.
+  The parser accepts grammar-defined whitespace in `not in` and reports
+  parsing failures as validation errors. Applied as a patch to atc-router
+  1.6.2 (`build/openresty/atc_router/patches/`).
+- Harden `proxy-cache` by isolating authenticated identities, requiring explicit
+  shared-cache directives for Authorization requests by default, and skipping
+  cookie-setting responses by default. Requests populate fresh cache entries
+  after upgrading to the new cache format.
+- Harden HTTP and stream router cache keys across all router flavors so cached
+  lookups preserve route selection and distinguish repeated request values.
+- The Kyorux Helm chart includes its pinned ingress 0.24.0 dependency tree.
+  Build it locally without a chart repository and install published releases
+  from GHCR as signed OCI charts.
+- `azure-functions` and `ai-response-transformer` rebuild request framing and
+  connection headers from the forwarded body. A request body that does not fit
+  in memory now gets a 413 response instead of being forwarded empty.
+- `oauth2` issues `client_credentials` tokens only to confidential clients that
+  present a valid secret, as RFC 6749 section 4.4 requires. Public clients
+  receive `unauthorized_client`.
+- `POST /status/ready` accepts changes only from the local node. A drain expires
+  after one hour unless `kong drain --ttl` sets another duration (`0` keeps it
+  until resumed), and `kong drain --resume` restores normal readiness.
+- Authentication plugins and `acl` treat hyphens and underscores as equivalent
+  when they set or clear consumer, credential and group headers.
+- Harden `kyorux-oidc` session coordination with a larger configurable logout
+  record dictionary (16 MB), a configurable per-subject login rate limit, and
+  local session cleanup even when logout recording fails.
+- Harden the Kyorux Helm chart by requiring Admin API token authentication and
+  Secret references by default. Add an optional Admin API NetworkPolicy.
+- Fix bounded PostgreSQL readiness probes to reuse healthy connections, respect
+  query concurrency limits, and share the in-flight database check result across workers.
+- Fix `kyorux-oidc` logout to redirect to the provider when local logout
+  recording fails and report partial logout.
+- Fix the Helm chart's default KyUI image to use the published 1.0.2 release.
+- Harden read-only Admin API redaction for legacy credential fields, ACME
+  storage credentials, transformer values, healthcheck headers and configured
+  Lua source. Require `rw` access to raw cache, ACME storage and session values.
+  Mask the request debugging token in configuration output.
+- `grpc-gateway` and `grpc-web` support proto3 `optional` fields in JSON
+  transcoding. For fields declared `optional`, both plugins distinguish an
+  omitted field from an explicit default value such as `false`.
+  [Kong issue #14421](https://github.com/Kong/kong/issues/14421).
+- The default proxy access log records the original request path without the
+  query string when nginx redirects a request to Kong's error handler.
+  See [Kong issue #12822](https://github.com/Kong/kong/issues/12822).
+- The OpenTelemetry plugin can mark the server span as `ERROR` for HTTP 5xx
+  responses when `config.set_server_span_status_on_5xx` is enabled. It defaults
+  to `false` and preserves existing `OK` and `ERROR` span statuses.
+  [Kong #13776](https://github.com/Kong/kong/issues/13776).
+- The Kyorux Helm chart offers [optional PostgreSQL probes](charts/kyorux/README.md#postgresql-gateway-probes).
+  Liveness checks the local nginx process. Readiness allows PostgreSQL
+  4000 ms within a 5-second probe. Existing probe settings and `pg_timeout`
+  are unchanged by default. See [Kong issue 13680](https://github.com/Kong/kong/issues/13680).
+- Rate limiting with `config.limit_by = path` supports the optional
+  `config.path_mismatch = skip` setting to skip requests whose canonical
+  path differs from the canonical form of `config.path`. The default,
+  `fallback`, retains the existing client-IP rate limiting for non-matching paths.
+  [Kong issue #10672](https://github.com/Kong/kong/issues/10672),
+  [discussion #13686](https://github.com/Kong/kong/discussions/13686).
+- Harden rate limiting in `path_mismatch = skip` mode by sharing the
+  configured path's quota across equivalent path spellings.
+- Harden `kyorux-oidc` identity and token forwarding headers by treating
+  hyphens and underscores as equivalent in header names.
+
 ## 1.0.0 - 2026-12-17
 
 First Kyorux OSS release, based on Kong Gateway OSS 3.9.4.

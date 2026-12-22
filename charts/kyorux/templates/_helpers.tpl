@@ -11,7 +11,7 @@ app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- with .Values.kyui.admin.url -}}
   {{- . -}}
 {{- else -}}
-  {{- with .Subcharts.ingress.Subcharts.gateway -}}
+  {{- with (dig "ingress" "Subcharts" "gateway" nil .Subcharts) -}}
     {{- if not (and .Values.admin.enabled .Values.admin.tls.enabled) -}}
       {{- fail "kyui.admin.url is required when the gateway Admin API TLS Service is disabled" -}}
     {{- end -}}

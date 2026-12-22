@@ -10,6 +10,10 @@ docker build -f kyorux/dev/Dockerfile.builder -t kyorux-builder:bookworm .
 docker volume create kyorux-bazel-cache
 ```
 
+The builder and CI install Bazelisk with pinned SHA-256 checksums for the
+amd64 and arm64 assets. When selecting a different `BAZELISK_VERSION` build
+argument, also supply `BAZELISK_SHA256` for the target architecture.
+
 ## 2. Local image
 
 ```bash
@@ -306,10 +310,11 @@ the SBOM step uses. Release tags do not rebuild the image. Main/weekly builds
 remain private development artifacts.
 
 The first recovery rehearsal is a mandatory release blocker. The release job
-requires [complete reviewed evidence](../../docs/guides/recovery-rehearsal.md)
-for the exact candidate SHA and index/platform digests. Missing, failed, pending,
-mismatched or unreviewed evidence blocks before promotion. The other maintainer
-must approve the final evidence PR head; a checklist or boolean is insufficient.
+requires [complete evidence](../../docs/guides/recovery-rehearsal.md)
+for the exact candidate SHA and index/platform digests. Missing, failed, pending
+or mismatched evidence blocks promotion. The other maintainer must approve the
+final evidence PR head by default. See the
+[one-off review waiver procedure](../../docs/guides/release.md#one-off-review-waiver).
 See [the report template](../../docs/templates/recovery-rehearsal-report.md).
 
 Eligible PRs run lint, the CI selection, the focused

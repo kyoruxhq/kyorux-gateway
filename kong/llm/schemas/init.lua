@@ -94,6 +94,7 @@ local auth_schema = {
                       "If null (and gcp_use_service_account is true), Kong will attempt to read from " ..
                       "environment variable `GCP_SERVICE_ACCOUNT`.",
         required = false,
+        encrypted = true, -- Kyorux: service account JSON contains credentials.
         referenceable = true }},
     { aws_access_key_id = {
         type = "string",

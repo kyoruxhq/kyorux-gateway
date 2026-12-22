@@ -42,8 +42,9 @@ for _, strategy in helpers.all_strategies() do
                                       { "routes", "services", "plugins", "consumers", "keyauth_credentials" },
                                       { PLUGIN })
 
-      anonymous = bp.consumers:insert { username = "anonymous" }
-      service_consumer = bp.consumers:insert { username = "svc-a" }
+      -- Consumer blueprints generate custom IDs unless explicitly overridden.
+      anonymous = bp.consumers:insert { username = "anonymous", custom_id = ngx.null }
+      service_consumer = bp.consumers:insert { username = "svc-a", custom_id = "svc-a-custom-id" }
 
       local function route_with(host, conf)
         local route = bp.routes:insert { hosts = { host } }
@@ -56,6 +57,8 @@ for _, strategy in helpers.all_strategies() do
         upstream_headers = {
           { header = "X-User", claim = "sub" },
           { header = "X-Groups", claim = "groups" },
+          { header = "X_User_Email", claim = "email" },
+          { header = "X-User-Identity-For-This-Test-Header-Name", claim = "identity" },
         },
       }))
       route_with("scope.test", base_conf({ required_scopes = { "orders:write" } }))
@@ -176,6 +179,10 @@ for _, strategy in helpers.all_strategies() do
       local fwd_show = base_conf(fwd)
       fwd_show.hide_credentials = false
       route_with("fwd-show.test", fwd_show)
+      local fwd_headers = base_conf(fwd)
+      fwd_headers.forward_access_token = "X-Access-Token"
+      fwd_headers.forward_id_token = "X-Id-Token"
+      route_with("fwd-headers.test", fwd_headers)
 
       assert(helpers.start_kong({
         database = strategy,
@@ -184,6 +191,7 @@ for _, strategy in helpers.all_strategies() do
         declarative_config = strategy == "off" and helpers.make_yaml_file() or nil,
         nginx_worker_processes = 2,
         untrusted_lua = "on",
+        lua_max_req_headers = 100,
       }))
     end)
 
@@ -214,6 +222,24 @@ for _, strategy in helpers.all_strategies() do
     local function upstream_headers(res)
       local body = assert.res_status(200, res)
       return cjson.decode(body).headers
+    end
+
+    local function standard_header_aliases()
+      return {
+        ["X_Consumer-ID"] = "client",
+        ["x-Consumer_Custom_Id"] = "client",
+        ["X_Consumer_Username"] = "client",
+        ["X-Credential_Identifier"] = "client",
+        ["x_Anonymous-Consumer"] = "client",
+        ["X_Consumer_Groups"] = "client",
+        ["x-Authenticated_Groups"] = "client",
+      }
+    end
+
+    local function assert_no_standard_aliases(headers)
+      for name in pairs(standard_header_aliases()) do
+        assert.is_nil(headers[name:lower()], name)
+      end
     end
 
     describe("bearer", function()
@@ -247,6 +273,67 @@ for _, strategy in helpers.all_strategies() do
         assert.is_nil(h["x-groups"])
         assert.is_nil(h["x-consumer-groups"])
         assert.is_nil(h["x-authenticated-groups"])
+      end)
+
+      it("clears every spelling of claim headers before mapping claims", function()
+        local t = tokens.sign(rsa, tokens.claims(ISS, { email = "user@example.test" }))
+        local h = upstream_headers(get("bearer.test", t, {
+          ["X-User"] = "client",
+          ["x_UsEr"] = { "client", "other" },
+          ["X_Groups"] = "client",
+          ["X-User-Email"] = "client",
+          ["X_User-Email"] = "client",
+          ["X_User_Email"] = "client",
+          ["X_Custom"] = "keep",
+        }))
+        assert.equal("user-1", h["x-user"])
+        assert.is_nil(h["x_user"])
+        assert.is_nil(h["x_groups"])
+        assert.is_nil(h["x-user-email"])
+        assert.is_nil(h["x_user-email"])
+        assert.equal("user@example.test", h["x_user_email"])
+        assert.equal("keep", h["x_custom"])
+
+        h = upstream_headers(get("bearer.test", tokens.sign(rsa, tokens.claims(ISS)), {
+          ["X-User_Email"] = "client",
+          ["X_User_Email"] = "client",
+        }))
+        assert.is_nil(h["x-user_email"])
+        assert.is_nil(h["x_user_email"])
+      end)
+
+      it("clears aliases beyond the default request header limit", function()
+        local names = { "X" }
+        for _, part in ipairs({ "User", "Identity", "For", "This", "Test", "Header", "Name" }) do
+          local expanded = {}
+          for _, name in ipairs(names) do
+            expanded[#expanded + 1] = name .. "-" .. part
+            expanded[#expanded + 1] = name .. "_" .. part
+          end
+          names = expanded
+        end
+        -- Keep Host within the router's bounded header read while sending
+        -- aliases beyond that limit in a deterministic order.
+        local t = tokens.sign(rsa, tokens.claims(ISS, { identity = "gateway" }))
+        local req = {
+          "GET /request HTTP/1.1\r\nHost: bearer.test\r\nConnection: close\r\n",
+          "Authorization: Bearer " .. t .. "\r\n",
+        }
+        for _, name in ipairs(names) do
+          req[#req + 1] = name .. ": client\r\n"
+        end
+        req[#req + 1] = "\r\n"
+        assert(proxy_client.sock:send(table.concat(req)))
+        local h = upstream_headers(assert(proxy_client:read_response({
+          method = "GET", headers = { Connection = "close" },
+        })))
+        local expected = "x-user-identity-for-this-test-header-name"
+        assert.equal("gateway", h[expected])
+        for _, name in ipairs(names) do
+          if name:lower() ~= expected then
+            assert.is_nil(h[name:lower()], name)
+          end
+        end
       end)
 
       it("keeps the Authorization header with hide_credentials = false", function()
@@ -365,6 +452,19 @@ for _, strategy in helpers.all_strategies() do
         assert.equal("Bearer " .. t, h["authorization"])
       end)
 
+      it("clears token header aliases when no session tokens are forwarded", function()
+        local h = upstream_headers(get("fwd-headers.test", tokens.sign(rsa, tokens.claims(ISS)), {
+          ["X-Access-Token"] = "client",
+          ["X_Access-Token"] = "client",
+          ["X-Id-Token"] = "client",
+          ["x-Id_ToKeN"] = "client",
+        }))
+        assert.is_nil(h["x-access-token"])
+        assert.is_nil(h["x_access-token"])
+        assert.is_nil(h["x-id-token"])
+        assert.is_nil(h["x-id_token"])
+      end)
+
       it("leaves other Authorization schemes to other plugins (401 without error)", function()
         local res = assert(proxy_client:send {
           method = "GET", path = "/request",
@@ -390,6 +490,17 @@ for _, strategy in helpers.all_strategies() do
         assert.is_nil(body.headers["x-consumer-id"])
         assert.is_nil(body.headers["x-credential-identifier"])
         assert.is_nil(body.headers["x-anonymous-consumer"])
+      end)
+
+      it("clears identity header aliases on skipped preflight requests", function()
+        local headers = standard_header_aliases()
+        headers.Host = "preflight.test"
+        headers["X_User"] = "client"
+        local h = upstream_headers(assert(proxy_client:send {
+          method = "OPTIONS", path = "/anything", headers = headers,
+        }))
+        assert_no_standard_aliases(h)
+        assert.is_nil(h["x_user"])
       end)
 
       it("checks typ when token_types is set", function()
@@ -604,6 +715,27 @@ for _, strategy in helpers.all_strategies() do
         assert.equal("anonymous", h["x-consumer-username"])
       end)
 
+      it("clears standard header aliases for mapped and anonymous consumers", function()
+        local h = upstream_headers(get("consumer.test",
+          tokens.sign(rsa, tokens.claims(ISS, { azp = "svc-a" })), standard_header_aliases()))
+        assert_no_standard_aliases(h)
+        assert.equal(service_consumer.id, h["x-consumer-id"])
+        assert.equal("svc-a", h["x-consumer-username"])
+        assert.equal("user-1", h["x-credential-identifier"])
+        assert.equal(service_consumer.custom_id, h["x-consumer-custom-id"])
+        assert.is_nil(h["x-anonymous-consumer"])
+        assert.is_nil(h["x-consumer-groups"])
+        assert.is_nil(h["x-authenticated-groups"])
+
+        h = upstream_headers(get("anonymous.test", nil, standard_header_aliases()))
+        assert_no_standard_aliases(h)
+        assert.equal(anonymous.id, h["x-consumer-id"])
+        assert.equal("anonymous", h["x-consumer-username"])
+        assert.equal("true", h["x-anonymous-consumer"])
+        assert.is_nil(h["x-consumer-custom-id"])
+        assert.is_nil(h["x-credential-identifier"])
+      end)
+
       it("removes identity headers when another plugin authenticated the request", function()
         local h = upstream_headers(get("or.test", nil, { apikey = "kong-key", ["X-User"] = "admin",
                                                          ["X-Consumer-Groups"] = "admins",
@@ -623,6 +755,26 @@ for _, strategy in helpers.all_strategies() do
         assert.equal("svc-a", body.headers["x-consumer-username"])
         assert.is_nil(body.headers["x-consumer-groups"])
         assert.equal("staff", body.headers["x-authenticated-groups"])
+      end)
+
+      it("keeps the identity from an earlier plugin and clears its header aliases", function()
+        local headers = standard_header_aliases()
+        headers.apikey = "kong-key"
+        headers["X_User"] = "client"
+        local h = upstream_headers(get("or.test", nil, headers))
+        assert_no_standard_aliases(h)
+        assert.equal("svc-a", h["x-consumer-username"])
+        assert.is_nil(h["x_user"])
+
+        headers = standard_header_aliases()
+        headers.Host = "or-preflight.test"
+        headers.apikey = "kong-key"
+        h = upstream_headers(assert(proxy_client:send {
+          method = "OPTIONS", path = "/anything", headers = headers,
+        }))
+        assert_no_standard_aliases(h)
+        assert.equal("svc-a", h["x-consumer-username"])
+        assert.equal("staff", h["x-authenticated-groups"])
       end)
 
       it("feeds authenticated groups to the acl plugin", function()

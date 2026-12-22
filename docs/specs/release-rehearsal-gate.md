@@ -7,11 +7,14 @@ Issue #127, epic #117. No candidate has been approved.
 Before a version tag can publish, lint and the full release specs must pass for
 its SHA. A separate release job reads a candidate manifest from main at
 `docs/release-evidence/<candidate SHA>.json`. The manifest identifies a merged
-PR containing reports and redacted logs, all pinned by SHA-256. GitHub must
-record an APPROVED review by the other named maintainer on that PR's final
-head commit. Dismissal, later changes requested, missing files, hash mismatches,
-pending scenarios or a different candidate fail closed. No operator approval
-boolean is accepted. Main's manifest must equal the file in the reviewed PR.
+PR containing reports and redacted logs, all pinned by SHA-256. By default,
+GitHub must record an APPROVED review by the other named maintainer on that
+PR's final head commit. A [one-off waiver](../guides/release.md#one-off-review-waiver)
+can satisfy the approval requirement when that maintainer is unavailable.
+The waiver must be in the merged manifest and identify the current repository
+admin who merged the evidence PR. Maintainer changes requested, missing files,
+hash mismatches, pending scenarios and a different candidate still fail closed.
+Main's manifest must match both the final PR head and the merge commit.
 
 Coverage is Kong 3.8 and 3.9 x PostgreSQL and DB-less x amd64 and arm64.
 ARM64 must be native. PostgreSQL delivery is decK gateway sync; DB-less uses

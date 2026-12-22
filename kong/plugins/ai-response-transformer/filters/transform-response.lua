@@ -1,5 +1,6 @@
 local fmt            = string.format
 local http           = require("resty.http")
+local http_utils     = require("kong.tools.http")
 local ai_plugin_ctx  = require("kong.llm.plugin.ctx")
 local ai_plugin_o11y = require("kong.llm.plugin.observability")
 local ai_shared      = require("kong.llm.drivers.shared")
@@ -79,15 +80,8 @@ local function subrequest(httpc, request_body, http_opts)
       return nil, "failed to connect to upstream: " .. err
   end
 
-  local headers = kong.request.get_headers()
-  headers["transfer-encoding"] = nil -- transfer-encoding is hop-by-hop, strip
-                                      -- it out
-  headers["content-length"] = nil -- clear content-length - it will be set
-                                  -- later on by resty-http (if not found);
-                                  -- further, if we leave it here it will
-                                  -- cause issues if the value varies (if may
-                                  -- happen, e.g., due to a different transfer
-                                  -- encoding being used subsequently)
+  -- Kyorux: regenerate framing and remove connection-specific fields.
+  local headers = http_utils.get_rebuilt_request_headers()
 
   if ngx.var.upstream_host == "" then
       headers["host"] = nil
@@ -131,9 +125,12 @@ function _M:run(conf)
 
   kong.log.debug("intercepting plugin flow with one-shot request")
   local httpc = http.new()
-  local res, err = subrequest(httpc,
-    kong.request.get_raw_body(conf.max_request_body_size),
-    http_opts)
+  -- Kyorux: stop if the original body could not be read.
+  local request_body, body_err = kong.request.get_raw_body(conf.max_request_body_size)
+  if not request_body then
+    return kong.response.exit(413, { message = body_err })
+  end
+  local res, err = subrequest(httpc, request_body, http_opts)
   if err then
     return internal_server_error(err)
   end

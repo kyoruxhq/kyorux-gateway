@@ -1132,6 +1132,11 @@ function Kong.rewrite()
     ctx = get_ctx_table(fetch_table(CTX_NS, CTX_NARR, CTX_NREC))
   end
 
+  -- Kyorux: retain the presence of the original authorization headers
+  -- before authentication and request transformation plugins run.
+  ctx.KYORUX_HAS_AUTHORIZATION = var.http_authorization ~= nil
+                              or var.http_proxy_authorization ~= nil
+
   if not ctx.KONG_PROCESSING_START then
     ctx.KONG_PROCESSING_START = get_start_time_ms()
   end

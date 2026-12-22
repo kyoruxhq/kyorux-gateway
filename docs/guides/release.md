@@ -18,12 +18,12 @@ changes. Record compatibility in the
 | Item | Example |
 | --- | --- |
 | Product | Kyorux OSS API Gateway |
-| Source version | `1.0.0` |
-| Git tag | `v1.0.0` |
+| Source version | `1.0.2` |
+| Git tag | `v1.0.2` |
 | Native package | `kyorux-oss` |
 | Bazel Debian output | `bazel-bin/pkg/kyorux-oss.amd64.deb` |
 | CI download artifact | `kyorux-oss-deb-amd64`, containing `kyorux-oss.deb` |
-| Private image | `ghcr.io/kyoruxhq/kyorux-gateway:1.0.0` |
+| Private image | `ghcr.io/kyoruxhq/kyorux-gateway:1.0.2` |
 
 nFPM encodes prereleases according to the package manager's version rules.
 For example, `1.0.0-rc.1` becomes `1.0.0~rc.1` in Debian metadata so
@@ -47,6 +47,9 @@ Keep Helm's `image.effectiveSemver: 3.9.4` for every Kyorux tag.
 ## Prepare the candidate PR
 
 1. Set `KYORUX_VERSION` in `.requirements` and update the version matrix.
+   Set `version` and `appVersion` in `charts/kyorux/Chart.yaml` and the
+   default `ingress.gateway.image.tag` in `charts/kyorux/values.yaml` to the
+   same version. The Helm CI checks enforce this contract.
 2. Prepare release notes from `CHANGELOG-KYORUX.md`. On the release PR,
    move the applicable entries into a dated version section and retain an
    `Unreleased` section for subsequent work. Preserve upstream changelogs.
@@ -57,11 +60,13 @@ Keep Helm's `image.effectiveSemver: 3.9.4` for every Kyorux tag.
 
 ## Validate without publication
 
-Check that the planned `v1.0.0` tag matches the source version.
+Check that the planned `v1.0.2` tag matches the source version.
 
 ```bash
 python3 kyorux/dev/release-version.py --check
-python3 kyorux/dev/release-version.py --check --tag v1.0.0
+python3 kyorux/dev/release-version.py --check --tag v1.0.2
+bash charts/kyorux/ci/check.sh
+python3 -B -m unittest discover -s charts/kyorux/ci
 make lint
 ```
 
@@ -117,8 +122,8 @@ rehearsal. The workflow creates only candidate tags.
 Before the first release, execute and review recovery evidence for the exact
 candidate. The mandatory evidence gate and immutable promotion workflow
 (`kyorux/release/`) block a release tag until that evidence is merged and
-approved. Versioning alone does not establish release readiness or authorize a
-release tag.
+the review gate passes. Versioning alone does not establish release readiness
+or authorize a release tag.
 
 The combined release procedure is:
 
@@ -139,9 +144,12 @@ The combined release procedure is:
    digests. Use #173's `docs/guides/recovery-rehearsal.md` procedure and
    `docs/templates/recovery-rehearsal-report.md` template. These files become
    available when #173 is integrated. Commit checksum-bound reports and logs in
-   an evidence PR; the other maintainer must approve its final head before merge.
+   an evidence PR. By default, the other maintainer must approve its final head
+   before merge. Use a [one-off waiver](#one-off-review-waiver) only when that
+   maintainer is unavailable.
    The candidate SHA remains the original source commit, not the evidence commit.
-3. After evidence approval, an authorized maintainer may push the matching
+3. After the evidence PR is merged and the review requirement is met, an
+   authorized maintainer may push the matching
    annotated `v<version>` tag. The tag invokes publication, so do not push it as
    a validation experiment. The promotion job must run
    `python3 kyorux/dev/release-version.py --check` on that tagged source tree.
@@ -160,9 +168,68 @@ metadata, and the version equality check in the release promotion job. Tags
 must not fall back to the old rebuild-and-push path. #173 publishes only the full
 version tag, without `latest` or partial-version aliases.
 
-Prepare and rehearse the private candidate with the committed `1.0.0`
+Prepare and rehearse the private candidate with the committed `1.0.2`
 metadata. The release owner must verify evidence for the exact commit and
-artifacts selected for publication under `v1.0.0`.
+artifacts selected for publication under `v1.0.2`.
+
+### Public image signing
+
+After publishing the reviewed image to the public package, run
+`sign-release.yml` in the public gateway repository from `main` with the full
+version (for example `1.0.2`) and the published index digest. The workflow
+checks the version tag against the supplied digest before signing.
+Verify a public release image with the exact signing workflow identity.
+
+```bash
+cosign verify ghcr.io/kyoruxhq/kyorux-gateway:1.0.2 \
+  --certificate-identity 'https://github.com/kyoruxhq/kyorux-gateway/.github/workflows/sign-release.yml@refs/heads/main' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+### One-off review waiver
+
+Use a waiver for a single release only when the second maintainer is unavailable.
+Before merging the evidence PR, record `review_waiver` in the candidate manifest
+with the merging repository admin's exact GitHub login (`approved_by`), a
+non-empty `reason` explaining the exception, and a `date` in `YYYY-MM-DD` form.
+That admin must merge the evidence PR into `main`. The gate verifies their
+current GitHub repository permission at validation and again before promotion.
+Requested changes from a maintainer still block the release, and all evidence,
+digest, SHA and release checks still apply.
+
+The promotion job warns in its log and job summary. The waiver remains in the
+merged manifest, and the `release-check-logs` artifact includes its date, reason
+and approver in `release-review-waiver.json`, linked to the tag, candidate and
+evidence PR. Keep that file with the private release record before Actions
+retention expires.
+
+## Publish the Helm chart
+
+After the reviewed release image is publicly pullable, export the reviewed
+source to the public gateway repository. The public release tag matching
+`KYORUX_VERSION` triggers `publish-chart.yml`. The workflow also supports
+manual dispatch on that same tag, provided the tagged source includes the
+workflow.
+
+```bash
+gh workflow run publish-chart.yml -R kyoruxhq/kyorux-gateway --ref v1.0.2
+```
+
+The job validates the locked dependencies and confirms that the gateway image
+for the chart's `appVersion` is publicly pullable before publishing or signing
+the chart. It pushes a new version to `ghcr.io/kyoruxhq/charts/kyorux` and pulls
+it back to verify the digest and package bytes before signing the OCI manifest
+with keyless cosign. A rerun with matching chart contents uses the published
+digest. If the contents differ, prepare a new release version. A failed
+registry lookup blocks publication unless the registry confirms that the chart
+version is absent.
+
+Publication and signing run only in the public gateway repository. Confirm
+that its workflow token has write access to the chart package and that package
+visibility is approved for the release. Keep this workflow as the sole writer
+for chart release tags. Retain the chart digest from the job summary with the
+release evidence. See the [chart guide](../../charts/kyorux/README.md) for
+installation and signature verification.
 
 ## Inherited release tooling
 

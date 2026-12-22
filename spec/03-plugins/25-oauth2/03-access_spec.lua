@@ -1370,6 +1370,68 @@ describe("Plugin: oauth2 [#" .. strategy .. "]", function()
       end)
 
       describe("Client Credentials", function()
+        for _, authorization in ipairs({ false, "Basic " .. ngx.encode_base64("clientid11211:") }) do
+          it("rejects public clients using " .. (authorization and "Basic" or "body parameters"), function()
+            local res = assert(proxy_ssl_client:send {
+              method = "POST",
+              path = "/oauth2/token",
+              body = {
+                client_id = not authorization and "clientid11211" or nil,
+                scope = "email",
+                grant_type = "client_credentials",
+              },
+              headers = {
+                ["Host"] = "oauth2_4.test",
+                ["Content-Type"] = "application/json",
+                ["Authorization"] = authorization or nil,
+              },
+            })
+            local json = cjson.decode(assert.res_status(400, res))
+            assert.equal("unauthorized_client", json.error)
+            assert.is_nil(json.access_token)
+          end)
+        end
+
+        for _, client_id in ipairs({ "clientid123", "clientid456" }) do
+          for _, client_secret in ipairs({ false, "", "incorrect" }) do
+            it("requires a valid confidential client secret (" .. client_id .. ", " .. tostring(client_secret) .. ")", function()
+              local res = assert(proxy_ssl_client:send {
+                method = "POST",
+                path = "/oauth2/token",
+                body = {
+                  client_id = client_id,
+                  client_secret = client_secret or nil,
+                  grant_type = "client_credentials",
+                  scope = "email",
+                },
+                headers = {
+                  ["Host"] = "oauth2_4.test",
+                  ["Content-Type"] = "application/json",
+                },
+              })
+              local json = cjson.decode(assert.res_status(400, res))
+              assert.equal("invalid_client", json.error)
+              assert.is_nil(json.access_token)
+            end)
+          end
+        end
+
+        it("challenges an unknown client using Basic authentication", function()
+          local res = assert(proxy_ssl_client:send {
+            method = "POST",
+            path = "/oauth2/token",
+            body = { grant_type = "client_credentials", scope = "email" },
+            headers = {
+              ["Host"] = "oauth2_4.test",
+              ["Content-Type"] = "application/json",
+              ["Authorization"] = "Basic " .. ngx.encode_base64("unknown-client:secret"),
+            },
+          })
+          local json = cjson.decode(assert.res_status(401, res))
+          assert.equal("invalid_client", json.error)
+          assert.equal('Basic realm="OAuth2.0"', res.headers["www-authenticate"])
+        end)
+
         it("returns an error when client_secret is not sent", function()
           local res = assert(proxy_ssl_client:send {
             method  = "POST",
@@ -1737,6 +1799,14 @@ describe("Plugin: oauth2 [#" .. strategy .. "]", function()
             method  = "GET",
             path    = "/request?access_token=" .. body.access_token,
             headers = {
+              ["X_Consumer-ID"] = "client-value",
+              ["x-consumer_Username"] = "client-value",
+              ["X_Credential_Identifier"] = "client-value",
+              ["X_Anonymous_Consumer"] = "client-value",
+              ["X_Consumer_Custom_ID"] = "client-value",
+              ["X_Authenticated-Scope"] = "client-value",
+              ["x-authenticated_UserId"] = "client-value",
+              ["X_Custom"] = "keep",
               ["Host"] = "oauth2_4.test"
             }
           })
@@ -1746,6 +1816,14 @@ describe("Plugin: oauth2 [#" .. strategy .. "]", function()
           assert.are.equal("email", body.headers["x-authenticated-scope"])
           assert.are.equal("hello", body.headers["x-authenticated-userid"])
           assert.are.equal("clientid123", body.headers["x-credential-identifier"])
+          assert.is_nil(rawget(body.headers, "x_consumer-id"))
+          assert.is_nil(rawget(body.headers, "x-consumer_username"))
+          assert.is_nil(rawget(body.headers, "x_credential_identifier"))
+          assert.is_nil(rawget(body.headers, "x_anonymous_consumer"))
+          assert.is_nil(rawget(body.headers, "x_consumer_custom_id"))
+          assert.is_nil(rawget(body.headers, "x_authenticated-scope"))
+          assert.is_nil(rawget(body.headers, "x-authenticated_userid"))
+          assert.equal("keep", body.headers.x_custom)
         end)
         it("works in a multipart request", function()
           local res = assert(proxy_ssl_client:send {

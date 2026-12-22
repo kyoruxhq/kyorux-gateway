@@ -65,6 +65,7 @@ for _, strategy in helpers.each_strategy() do
         config = {
           access = {
             [[
+              kong.service.request.set_header("X-Consumer-Username", "gateway")
               local http = require "resty.http"
               local json = require "cjson"
               local _request_uri = http.request_uri
@@ -137,6 +138,7 @@ for _, strategy in helpers.each_strategy() do
         database = strategy,
         untrusted_lua = "on",
         plugins  = "azure-functions,pre-function",
+        nginx_http_client_body_buffer_size = "8k",
       }, nil, nil, fixtures))
 
       assert(mock:start())
@@ -186,6 +188,60 @@ for _, strategy in helpers.each_strategy() do
       assert.response(res).has.status(200)
       local json = assert.response(res).has.jsonbody()
       assert.same(body, json.body)
+    end)
+
+    it("rebuilds framing for a chunked body and removes connection-specific fields", function()
+      local payload = "hello world"
+      local chunks = { "5\r\nhello\r\n", "6\r\n world\r\n", "0\r\n\r\n" }
+      local i = 0
+      local res = assert(proxy_client:send {
+        method = "POST",
+        path = "/",
+        body = function()
+          i = i + 1
+          return chunks[i]
+        end,
+        headers = {
+          ["Host"] = "azure2.test",
+          ["Transfer-Encoding"] = "chunked",
+          ["Connection"] = { "keep-alive, X-First", "X-Second, TE, X-Consumer-Username" },
+          ["X-Consumer-Username"] = "client",
+          ["X-First"] = "one",
+          ["x-Second"] = "two",
+          ["Keep-Alive"] = "timeout=42",
+          ["Proxy-Connection"] = "keep-alive",
+          ["TE"] = "trailers",
+          ["Trailer"] = "X-Trailer",
+          ["Upgrade"] = "custom",
+          ["X-End-To-End"] = "keep",
+        },
+      })
+      local json = assert.response(res).has.jsonbody()
+      assert.res_status(200, res)
+      local headers = {}
+      for name, value in pairs(json.headers) do
+        headers[name:lower()] = value
+      end
+      assert.equal(payload, json.body)
+      assert.equal(tostring(#payload), headers["content-length"])
+      for _, name in ipairs({ "transfer-encoding", "x-first", "x-second",
+                              "te", "trailer", "upgrade", "proxy-connection", "keep-alive" }) do
+        assert.is_nil(headers[name])
+      end
+      assert.equal("keep", headers["x-end-to-end"])
+      -- Set by the gateway after the client's nominations were applied.
+      assert.equal("gateway", headers["x-consumer-username"])
+      assert.not_matches("X%-First", headers.connection or "")
+    end)
+
+    it("rejects a body buffered to disk", function()
+      local res = assert(proxy_client:send {
+        method = "POST",
+        path = "/",
+        body = string.rep("a", 65536),
+        headers = { ["Host"] = "azure2.test" },
+      })
+      assert.res_status(413, res)
     end)
 
     it("passes the path parameters", function()

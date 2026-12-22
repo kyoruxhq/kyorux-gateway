@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Fail-closed review and evidence validation for immutable release promotion."""
 import base64
+from datetime import date
 import hashlib
 import itertools
 import json
 import os
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
@@ -104,6 +105,19 @@ def validate(data, candidate, repo, read):
     return image
 
 
+def validate_waiver(waiver, repo, pr):
+    require(isinstance(waiver, dict), "review waiver must be an object")
+    login, reason, waiver_date = (waiver.get(key) for key in ("approved_by", "reason", "date"))
+    require(isinstance(login, str) and login and login == (pr.get("merged_by") or {}).get("login"),
+            "review waiver approver must have merged the evidence PR")
+    require(isinstance(reason, str) and reason.strip(), "review waiver reason required")
+    require(isinstance(waiver_date, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", waiver_date),
+            "review waiver date must be YYYY-MM-DD")
+    date.fromisoformat(waiver_date)
+    permission = api(f"repos/{repo}/collaborators/{login}/permission")
+    require(permission.get("permission") == "admin", "review waiver approver must be a repository admin")
+
+
 def gate(repo, candidate):
     require(SHA.fullmatch(candidate), "exact candidate SHA required")
     path = f"docs/release-evidence/{candidate}.json"
@@ -118,6 +132,13 @@ def gate(repo, candidate):
     head, merge = pr["head"]["sha"], pr["merge_commit_sha"]
     require(current == content(repo, path, head) == content(repo, path, merge),
             "main evidence differs from reviewed evidence")
+    page = 1
+    while True:
+        files = api(f"repos/{repo}/pulls/{number}/files?per_page=100&page={page}")
+        if any(f["filename"] == path and f["status"] in {"added", "modified"} for f in files):
+            break
+        require(len(files) == 100, "evidence PR must add or modify the manifest")
+        page += 1
     latest = {}
     page = 1
     while True:
@@ -131,13 +152,34 @@ def gate(repo, candidate):
     approvals = [r for login, r in latest.items() if login in MAINTAINERS and
                  login != pr["user"]["login"] and r["state"] == "APPROVED" and
                  r["commit_id"] == head]
-    require(approvals, "other maintainer must approve final evidence PR head")
+    waived = "review_waiver" in data
+    if waived:
+        validate_waiver(data["review_waiver"], repo, pr)
+    else:
+        require(approvals, "other maintainer must approve final evidence PR head")
     require(not any(r["state"] == "CHANGES_REQUESTED" for login, r in latest.items()
                     if login in MAINTAINERS), "maintainer requested changes")
     image = validate(data, candidate, repo, lambda p: content(repo, p, merge))
-    print(f"Reviewed evidence PR #{number} head {head}; review {approvals[0]['id']}")
+    if waived:
+        print(f"Evidence PR #{number} head {head}; admin review waiver")
+    else:
+        print(f"Reviewed evidence PR #{number} head {head}; review {approvals[0]['id']}")
     print(f"Candidate {candidate}; promote {image}")
     return data
+
+
+def record_waiver(data, evidence_hash, path):
+    waiver = data["review_waiver"]
+    reason = " ".join(waiver["reason"].splitlines()).strip()
+    warning = f"Release review waived by {waiver['approved_by']}: {reason}"
+    print("::warning::" + warning.replace("%", "%25"))
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+        summary.write(f"\n    {warning}\n\n")
+
+    record = {key: data[key] for key in ("candidate_sha", "image", "platforms", "review_pr", "review_waiver")}
+    record.update(tag=os.environ["GITHUB_REF_NAME"], evidence_sha256=evidence_hash)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
@@ -146,6 +188,8 @@ if __name__ == "__main__":
         evidence_hash = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
         require(not os.environ.get("EXPECTED_EVIDENCE") or
                 os.environ["EXPECTED_EVIDENCE"] == evidence_hash, "evidence changed during publication")
+        if "review_waiver" in result and os.environ.get("RELEASE_WAIVER_RECORD"):
+            record_waiver(result, evidence_hash, Path(os.environ["RELEASE_WAIVER_RECORD"]))
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
             out.write(f"evidence_sha256={evidence_hash}\n")
             out.write(f"image={result['image']}\n")

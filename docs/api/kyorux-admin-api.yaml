@@ -3997,16 +3997,18 @@ info:
     - Tokens are configured by their SHA-256 hash with a name and a role in\n  `kyorux_admin_auth_tokens`\
     \ (or `kyorux_admin_auth_tokens_file`); an initial\n  `rw` token can come from `KONG_KYORUX_ADMIN_AUTH_TOKEN`.\
     \ Generate one with\n  `kong kyorux admin-token --name <name> --role rw|ro`.\n- Roles: `rw` can use\
-    \ every endpoint. `ro` can only use `GET` and `HEAD`;\n  other methods return `403`. `GET /config`\
-    \ (declarative export) is `403`\n  for `ro` because it cannot be redacted.\n- Read-only tokens never\
+    \ every endpoint. `ro` can only use `GET` and `HEAD`;\n  other methods return `403`. Declarative exports,\
+    \ raw cache values,\n  ACME storage and session records also require `rw`.\n- Read-only tokens never\
     \ see secrets: in every JSON response to a `ro`\n  token, secret fields (passwords, keys, client secrets,\
-    \ private keys,\n  tokens and fields Kong marks as encrypted) are returned as `\"<redacted>\"`.\n\
-    - Missing or unknown tokens return `401` with `{\"message\":\"Unauthorized\"}`\n  and `WWW-Authenticate:\
-    \ Bearer realm=\"kong-admin\"`. The response never says\n  which check failed.\n- Every change is\
-    \ written to a JSON audit log with the token name.\n\nWith authentication off, the responses documented\
-    \ as `401` and `403` do not\noccur.\n\n## Credential encryption (Kyorux)\n\nWith `kyorux_credential_encryption\
-    \ = on` in `hash` mode, `key-auth` keys are\nstored as a one-way blind index and cannot be read back\
-    \ through the Admin\nAPI. The default `encrypt` mode returns keys as before, so `decK` keeps\nworking.\n"
+    \ private keys,\n  tokens, legacy credential names and fields Kong marks as encrypted) are\n  returned\
+    \ as `\"<redacted>\"`. Configured Lua source, transformer values and\n  healthcheck header values\
+    \ are masked as well.\n- Missing or unknown tokens return `401` with `{\"message\":\"Unauthorized\"\
+    }`\n  and `WWW-Authenticate: Bearer realm=\"kong-admin\"`. The response never says\n  which check\
+    \ failed.\n- Every change is written to a JSON audit log with the token name.\n\nWith authentication\
+    \ off, the responses documented as `401` and `403` do not\noccur.\n\n## Credential encryption (Kyorux)\n\
+    \nWith `kyorux_credential_encryption = on` in `hash` mode, `key-auth` keys are\nstored as a one-way\
+    \ blind index and cannot be read back through the Admin\nAPI. The default `encrypt` mode returns keys\
+    \ as before, so `decK` keeps\nworking.\n"
   license:
     name: Apache 2.0
     url: https://www.apache.org/licenses/LICENSE-2.0.html
@@ -6482,7 +6484,9 @@ paths:
       description: 'List all registered upstreams. You can filter the results by pagination size, offset,
         or tags like `/upstreams?size=10&offset=0`.
 
-        '
+
+        Read-only (`ro`) tokens receive every secret field (passwords, keys, client secrets, private keys
+        and fields Kong marks as encrypted) as `"<redacted>"`. `rw` tokens see the values.'
       operationId: list-upstream
       parameters:
       - $ref: '#/components/parameters/pagination-size'
@@ -6578,6 +6582,7 @@ paths:
       summary: List all Upstreams
       tags:
       - Upstreams
+      x-kyorux-read-only-redaction: true
     post:
       description: 'Create a new Upstream
 
@@ -6620,7 +6625,11 @@ paths:
       tags:
       - Upstreams
     get:
-      description: Get an Upstream using ID or name.
+      description: 'Get an Upstream using ID or name.
+
+
+        Read-only (`ro`) tokens receive every secret field (passwords, keys, client secrets, private keys
+        and fields Kong marks as encrypted) as `"<redacted>"`. `rw` tokens see the values.'
       operationId: get-upstream
       responses:
         '200':
@@ -6636,6 +6645,7 @@ paths:
       summary: Fetch an Upstream
       tags:
       - Upstreams
+      x-kyorux-read-only-redaction: true
     patch:
       description: Update an Upstream
       operationId: update-upstream
@@ -8418,6 +8428,8 @@ paths:
                     example: Not found
         '401':
           $ref: '#/components/responses/HTTP401Error'
+        '403':
+          $ref: '#/components/responses/KyoruxForbidden'
       tags:
       - cache
     delete:
@@ -8557,8 +8569,12 @@ paths:
     get:
       operationId: get-upstream-health
       summary: Show upstream health for this node
-      description: Returns the health status of every target of the upstream, as seen by the node that
-        answers the request. Use `?balancer_health=1` for the balancer's overall health.
+      description: 'Returns the health status of every target of the upstream, as seen by the node that
+        answers the request. Use `?balancer_health=1` for the balancer''s overall health.
+
+
+        Read-only (`ro`) tokens receive every secret field (passwords, keys, client secrets, private keys
+        and fields Kong marks as encrypted) as `"<redacted>"`. `rw` tokens see the values.'
       tags:
       - Upstreams
       parameters:
@@ -8577,6 +8593,7 @@ paths:
           description: Upstream not found
         '401':
           $ref: '#/components/responses/HTTP401Error'
+      x-kyorux-read-only-redaction: true
   /upstreams/{upstream_id_or_name}/targets/all:
     parameters:
     - $ref: '#/components/parameters/upstream_id_or_name'

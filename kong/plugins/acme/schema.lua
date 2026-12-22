@@ -106,7 +106,8 @@ local CONSUL_STORAGE_SCHEMA = {
   { port = typedefs.port},
   { kv_path = { type = "string", description = "KV prefix path."}, },
   { timeout = { type = "number", description = "Timeout in milliseconds."}, },
-  { token = { type = "string", referenceable = true, description = "Consul ACL token."}, },
+  -- Kyorux: mark storage credentials for read-only Admin API redaction.
+  { token = { type = "string", referenceable = true, encrypted = true, description = "Consul ACL token."}, },
 }
 
 local VAULT_STORAGE_SCHEMA = {
@@ -115,7 +116,8 @@ local VAULT_STORAGE_SCHEMA = {
   { port = typedefs.port, },
   { kv_path = { type = "string", description = "KV prefix path." }, },
   { timeout = { type = "number", description = "Timeout in milliseconds."}, },
-  { token = { type = "string", referenceable = true, description = "Consul ACL token." }, },
+  -- Kyorux: mark storage credentials for read-only Admin API redaction.
+  { token = { type = "string", referenceable = true, encrypted = true, description = "Vault token." }, },
   { tls_verify = { type = "boolean", default = true, description = "Turn on TLS verification." }, },
   { tls_server_name = { type = "string", description = "SNI used in request, default to host if omitted."  }, },
   { auth_method = { type = "string", default = "token", one_of = { "token", "kubernetes" }, description = "Auth Method, default to token, can be 'token' or 'kubernetes'." } },

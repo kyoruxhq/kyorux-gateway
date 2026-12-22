@@ -8,16 +8,27 @@ KIC with its own token, emergency token, audit log on stdout.
 
 ## Install with the Kyorux chart
 
-From the Kyorux gateway repository root:
+Create the release namespace and Admin API token Secret as described in the
+[chart guide](../../charts/kyorux/README.md#admin-api-authentication). Use
+`values-admin-auth.yaml` from the matching release to install from the OCI
+registry.
 
 ```bash
-helm repo add kong https://charts.konghq.com
-helm dependency build charts/kyorux
-helm upgrade --install kyorux charts/kyorux -n kyorux --create-namespace
+helm upgrade --install kyorux oci://ghcr.io/kyoruxhq/charts/kyorux \
+  --version 1.0.2 -n kyorux -f values-admin-auth.yaml
+```
+
+Select the desired published release version. The chart includes its pinned
+Helm dependencies. For a source checkout, run from the repository root:
+
+```bash
+helm dependency build --skip-refresh charts/kyorux
+helm upgrade --install kyorux charts/kyorux -n kyorux \
+  -f charts/kyorux/values-admin-auth.yaml
 ```
 
 The chart installs Kyorux and Kong Ingress Controller. The Admin API stays
-inside the cluster. See the [chart guide](https://github.com/kyoruxhq/kyorux-gateway/tree/main/charts/kyorux)
+inside the cluster and requires token authentication by default. See the [chart guide](https://github.com/kyoruxhq/kyorux-gateway/tree/main/charts/kyorux)
 for image access, Admin API authentication, KyUI and migration from Kong's
 ingress chart.
 
@@ -41,9 +52,9 @@ Two notes:
   `main`, `sha-...` and version tags such as `1.0.0`. The chart needs
   the Kong compatibility version because Kyorux versions are independent.
   See the [version matrix](../compatibility.md#release-version-matrix).
-- Kyorux logs, on every start, `Admin API exposed on 0.0.0.0:8444 without
-  authentication`: the chart exposes the Admin API on the pod IP for KIC. It
-  is a warning, not an error (`kyorux_admin_exposure = warn`, the default).
+- The drop-in example uses Kong's chart settings for the Admin listener.
+  Complete steps 2 through 4 to configure token authentication and strict
+  startup checks.
 
 ### 2. Give KIC its own token first (no downtime)
 

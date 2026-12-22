@@ -38,11 +38,13 @@ info:
       `rw` token can come from `KONG_KYORUX_ADMIN_AUTH_TOKEN`. Generate one with
       `kong kyorux admin-token --name <name> --role rw|ro`.
     - Roles: `rw` can use every endpoint. `ro` can only use `GET` and `HEAD`;
-      other methods return `403`. `GET /config` (declarative export) is `403`
-      for `ro` because it cannot be redacted.
+      other methods return `403`. Declarative exports, raw cache values,
+      ACME storage and session records also require `rw`.
     - Read-only tokens never see secrets: in every JSON response to a `ro`
       token, secret fields (passwords, keys, client secrets, private keys,
-      tokens and fields Kong marks as encrypted) are returned as `"<redacted>"`.
+      tokens, legacy credential names and fields Kong marks as encrypted) are
+      returned as `"<redacted>"`. Configured Lua source, transformer values and
+      healthcheck header values are masked as well.
     - Missing or unknown tokens return `401` with `{"message":"Unauthorized"}`
       and `WWW-Authenticate: Bearer realm="kong-admin"`. The response never says
       which check failed.
@@ -293,6 +295,8 @@ components:
 ro_forbidden:
   - path: /config
     method: get
+  - path: /cache/{key}
+    method: get
 
 # GET operations under these tags may return secrets; for ro tokens they are
 # redacted.
@@ -301,6 +305,7 @@ redaction_tags:
   - Certificates
   - Keys
   - Vaults
+  - Upstreams
 
 # Text overrides by JSON pointer.
 descriptions:

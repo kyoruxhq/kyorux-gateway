@@ -144,7 +144,8 @@ end
 
 
 local function log(conf)
-  ngx_log(ngx_DEBUG, _log_prefix, "total spans in current request: ", ngx.ctx.KONG_SPANS and #ngx.ctx.KONG_SPANS)
+  local spans = ngx.ctx.KONG_SPANS
+  ngx_log(ngx_DEBUG, _log_prefix, "total spans in current request: ", spans and #spans)
 
   kong.tracing.process_span(function (span)
     if span.should_sample == false or kong.ctx.plugin.should_sample == false then
@@ -161,11 +162,22 @@ local function log(conf)
     local queue_conf = clone(Queue.get_plugin_params("opentelemetry", conf))
     queue_conf.name = queue_conf.name .. ":traces"
 
+    local encoded_span = encode_span(span)
+    -- Kyorux: Use the final HTTP status and leave the shared span intact.
+    if conf.set_server_span_status_on_5xx == true and spans and span == spans[1]
+       and span.kind == 2 and (span.status == nil or span.status == 0)
+    then
+      local status = kong.response.get_status()
+      if status >= 500 and status < 600 then
+        encoded_span.status = { code = 2 } -- ERROR
+      end
+    end
+
     local ok, err = Queue.enqueue(
       queue_conf,
       http_export_traces,
       conf,
-      encode_span(span)
+      encoded_span
     )
     if not ok then
       kong.log.err("Failed to enqueue span to log server: ", err)

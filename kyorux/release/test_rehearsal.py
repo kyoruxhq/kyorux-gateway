@@ -1,11 +1,14 @@
 """Contract tests: synthetic evidence never qualifies as actual release evidence."""
 import base64
+from contextlib import redirect_stdout
 import copy
 import hashlib
 import itertools
 import json
 import io
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 import unittest
 from unittest.mock import patch
@@ -21,6 +24,8 @@ MERGE = "c" * 40
 D = "sha256:" + "d" * 64
 E = "sha256:" + "e" * 64
 PAYLOAD = b"Synthetic test report/log, not release evidence."
+MERGER = "aitormendivil"
+WAIVER = {"approved_by": MERGER, "reason": "Second maintainer unavailable", "date": "2026-11-23"}
 
 
 def fixture():
@@ -77,16 +82,25 @@ class EvidenceTests(unittest.TestCase):
                 gate.validate(fixture(), CANDIDATE, REPO, lambda p: payload)
 
     def run_gate(self, *, review=None, pr_change=None, changed=False, missing=False,
-                 large=False, raw_payload=None):
+                 large=False, raw_payload=None, data_change=None, permission="admin",
+                 file_pages=None):
         data = fixture()
+        if data_change:
+            data.update(data_change)
         pr = {"merged_at": "2026-11-23", "base": {"ref": "main", "repo": {"full_name": REPO}},
               "head": {"sha": HEAD, "repo": {"full_name": REPO}}, "merge_commit_sha": MERGE,
-              "user": {"login": "aitormendivil"}}
+              "user": {"login": MERGER}, "merged_by": {"login": MERGER}}
         if pr_change:
             pr.update(pr_change)
         reviews = [{"user": {"login": "alvarorc959"}, "state": "APPROVED", "commit_id": HEAD, "id": 1}] if review is None else review
 
         def api(path):
+            if "/files?" in path:
+                pages = file_pages if file_pages is not None else [[
+                    {"filename": f"docs/release-evidence/{CANDIDATE}.json", "status": "added"}
+                ]]
+                page = int(path.rsplit("=", 1)[1])
+                return pages[page - 1] if page <= len(pages) else []
             if "/reviews?" in path:
                 return reviews
             if "/contents/" in path:
@@ -101,6 +115,10 @@ class EvidenceTests(unittest.TestCase):
                     return {"type": "file", "encoding": "none", "content": "", "size": len(payload)}
                 return {"type": "file", "encoding": "base64", "size": len(payload),
                         "content": base64.b64encode(payload).decode()}
+            if path == f"repos/{REPO}/collaborators/{MERGER}/permission":
+                self.assertIn("review_waiver", data)
+                return {"permission": permission}
+            self.assertEqual(path, f"repos/{REPO}/pulls/999")
             return pr
         raw_files = {}
         with patch.object(gate, "api", side_effect=api), \
@@ -109,6 +127,71 @@ class EvidenceTests(unittest.TestCase):
 
     def test_real_review_boundary_valid(self):
         self.assertEqual(self.run_gate()["candidate_sha"], CANDIDATE)
+
+    def test_manifest_must_be_changed_by_evidence_pr(self):
+        manifest = f"docs/release-evidence/{CANDIDATE}.json"
+        for files in ([], [{"filename": "README.md", "status": "modified"}],
+                      [{"filename": manifest, "status": "renamed"}]):
+            for data_change in (None, {"review_waiver": WAIVER}):
+                with self.subTest(files=files, waiver=data_change), self.assertRaisesRegex(
+                        ValueError, "evidence PR must add or modify the manifest"):
+                    self.run_gate(file_pages=[files], data_change=data_change)
+
+    def test_manifest_change_on_later_files_page(self):
+        files = [{"filename": f"evidence/{i}.log", "status": "added"} for i in range(100)]
+        pages = [files, [{"filename": f"docs/release-evidence/{CANDIDATE}.json",
+                          "status": "modified"}]]
+        self.assertEqual(self.run_gate(file_pages=pages)["candidate_sha"], CANDIDATE)
+
+    def test_admin_merger_can_waive_review(self):
+        data = self.run_gate(review=[], data_change={"review_waiver": WAIVER})
+        self.assertEqual(data["review_waiver"], WAIVER)
+
+    def test_non_admin_cannot_waive_review(self):
+        with self.assertRaisesRegex(ValueError, "must be a repository admin"):
+            self.run_gate(review=[], data_change={"review_waiver": WAIVER}, permission="write")
+
+    def test_waiver_approver_must_be_the_merger(self):
+        with self.assertRaisesRegex(ValueError, "must have merged the evidence PR"):
+            self.run_gate(review=[], data_change={"review_waiver": WAIVER},
+                          pr_change={"merged_by": {"login": "alvarorc959"}})
+
+    def test_waiver_requires_nonempty_reason(self):
+        for reason in ("", " \t\n"):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, "waiver reason required"):
+                self.run_gate(review=[], data_change={"review_waiver": dict(WAIVER, reason=reason)})
+
+    def test_waiver_cannot_override_a_platform_digest_mismatch(self):
+        with self.assertRaisesRegex(ValueError, "wrong target platform"):
+            self.run_gate(review=[], data_change={"review_waiver": WAIVER, "platforms": {"amd64": E, "arm64": D}})
+
+    def test_waiver_requires_a_valid_date_even_with_approval(self):
+        for waiver in (None, dict(WAIVER, date="20261123"), dict(WAIVER, date="2026-02-29")):
+            with self.subTest(waiver=waiver), self.assertRaises(ValueError):
+                self.run_gate(data_change={"review_waiver": waiver})
+
+    def test_waiver_cannot_override_merge_or_changes_requested(self):
+        reviews = [{"user": {"login": "alvarorc959"}, "state": "CHANGES_REQUESTED", "commit_id": HEAD, "id": 1}]
+        for kwargs, message in (({"pr_change": {"merged_at": None}}, "merged same-repository PR required"),
+                                ({"review": reviews}, "maintainer requested changes")):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ValueError, message):
+                self.run_gate(data_change={"review_waiver": WAIVER}, **kwargs)
+
+    def test_waiver_is_reported_and_recorded(self):
+        data = dict(fixture(), review_waiver=dict(WAIVER, reason="Unavailable\n100% confirmed"))
+        with TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as log:
+            summary = Path(tmp) / "summary.md"
+            record = Path(tmp) / "release-check-logs" / "release-review-waiver.json"
+            with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary), GITHUB_REF_NAME="v1.0.1"):
+                gate.record_waiver(data, "synthetic-hash", record)
+            warning = f"Release review waived by {MERGER}: Unavailable 100% confirmed"
+            self.assertEqual(log.getvalue(), "::warning::" + warning.replace("%", "%25") + "\n")
+            self.assertEqual(summary.read_text(encoding="utf-8").strip(), warning)
+            self.assertEqual(json.loads(record.read_text(encoding="utf-8")), {
+                "tag": "v1.0.1", "candidate_sha": CANDIDATE, "evidence_sha256": "synthetic-hash",
+                "review_pr": 999, "review_waiver": data["review_waiver"],
+                "image": data["image"], "platforms": data["platforms"],
+            })
 
     def test_missing_unreviewed_stale_or_dismissed_blocks(self):
         for kwargs in ({"missing": True}, {"changed": True}, {"review": []},

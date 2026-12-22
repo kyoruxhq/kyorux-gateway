@@ -154,8 +154,13 @@ config:
   consumer's ACL groups instead, unless you set
   `always_use_authenticated_groups: true` on the `acl` plugin.
 - Headers in `upstream_headers` are always removed from the client's request
-  first, so a client cannot set `X-User-Id` itself. Headers the proxy sets
-  itself (`X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, `X-Forwarded-Path`, `X-Forwarded-Prefix`, `X-Real-IP`, `Via`, `Connection`, `Upgrade`, `TE`, `Keep-Alive`, `Expect`, `Content-Length`, `Transfer-Encoding`, `X-Kong-Request-Id`, `Host`, `Proxy`, `Proxy-Connection`), the consumer
+  first, so a client cannot set `X-User-Id` itself. The removal also covers
+  `forward_access_token`, `forward_id_token`, and the identity headers owned
+  by the plugin. Header names are matched case-insensitively with hyphens
+  and underscores treated as equivalent. Each configured destination must
+  be distinct under these rules. Unrelated headers retain their spelling,
+  and the plugin writes its configured destinations as specified. Headers the
+  proxy sets itself (`X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, `X-Forwarded-Path`, `X-Forwarded-Prefix`, `X-Real-IP`, `Via`, `Connection`, `Upgrade`, `TE`, `Keep-Alive`, `Expect`, `Content-Length`, `Transfer-Encoding`, `X-Kong-Request-Id`, `Host`, `Proxy`, `Proxy-Connection`), the consumer
   identity headers, `Authorization` (except
   for `forward_access_token`) and `Cookie` cannot be destinations.
 - Other plugins can read `kong.ctx.shared.kyorux_oidc.claims`.
@@ -369,14 +374,27 @@ grant retirement markers. Existing logins continue using the earlier
 
 With `session_storage: cookie` (default) the session lives in the browser:
 nothing to run, and it works in DB-less and hybrid mode. Logout records are kept in the
-`kyorux_oidc_state` shared dictionary (2 MB, about 8,000 records per node,
-each kept until its login's absolute timeout). A record is written by a
-logout, by a new login in a browser that still has an earlier login's
-cookie (also an idled-out one), and by a refresh the provider rejects; only
-logged-in users write records. When it is full, those three answer 503
-until records expire; raise it with
-`nginx_http_lua_shared_dict = kyorux_oidc_state 8m` if needed. Refresh
-locks have their own small dictionary, `kyorux_oidc_locks` (1 MB), so with
+`kyorux_oidc_state` shared dictionary (16 MB by default, previously 2 MB).
+Each login has one logout record, retained until its original absolute
+deadline plus five seconds. A record is written by a logout, by a new login
+in a browser that still has an earlier login's cookie (including an idled-out
+one), and by a refresh the provider rejects. The gateway warns when free slab
+space drops below 20%. Adjust the size with
+`nginx_http_lua_shared_dict = kyorux_oidc_state 32m` if needed. For an in-place
+upgrade that retains the previous default size and existing records, set
+`nginx_http_lua_shared_dict = kyorux_oidc_state 2m` before reloading. Plan any
+resize with the same care as a restart of a cookie-session node.
+
+New or repeated browser logins are limited to 20 verified logins per minute
+per issuer, client and subject on each node. A login above that rate returns
+HTTP 429 with `Retry-After: 60`. Set `config.session_login_rate_limit` to a
+higher number for shared accounts with legitimate high login rates, or `0`
+to restore the previous unlimited behavior. Counters expire after a minute
+and live in the regular OIDC cache, where they can be evicted under memory
+pressure. Use the same limit on routes that share an issuer and client.
+Refreshes of an existing login and logout requests do not consume this quota.
+
+Refresh locks have their own small dictionary, `kyorux_oidc_locks` (1 MB), so with
 the default declarations a full state dictionary never stops refreshes; a
 custom nginx template that declares `kyorux_oidc_state` but not
 `kyorux_oidc_locks` keeps the locks in the state dictionary, where a full
@@ -394,10 +412,18 @@ the rate of requests to the callback path when Redis holds the logout
 records. The limit must apply before `kyorux-oidc` answers the callback, for
 example at the load balancer or ingress in front of the gateway: the bundled
 `rate-limiting` plugin runs after `kyorux-oidc` (priority 910 against 1050)
-and never sees a callback the plugin answers. When a logout cannot be recorded (Redis refuses the
-write, or the dictionary is full), the logout answers 503 and the session
-stays, so the user can try again. Logout clears the
-cookie and records the logout on the node that served it, but **on other
+and never sees a callback the plugin answers. If the gateway cannot record
+the end of an earlier login, a new login can still complete when its session
+storage is available. If a logout record cannot be written, the gateway still
+ends the local session and clears the session cookies. It returns HTTP 302
+to the provider's logout endpoint when available, or HTTP 503 when no
+provider logout endpoint is available (HTTP 500 if local cookie-session
+cleanup also fails). These responses include
+`X-Kyorux-Logout-Status: partial` and a message that other copies of the session
+may remain valid. Check the gateway logs and the state dictionary or Redis
+capacity. Provider token revocation,
+when configured, is still attempted. Logout normally clears the cookie and
+records the logout on the node that served it, but **on other
 nodes a copy of the cookie stays valid until its idle or absolute
 timeout**, and the record lives in shared memory: a reload keeps it (unless
 it changes the dictionary's size), a full restart of the gateway loses it. When that matters, use Redis: logout then ends the login on every node and deletes the session on
@@ -459,7 +485,8 @@ Sentinel or Cluster settings). Each session request makes a few Redis calls
 - **Redis is unreachable.** A request with a valid session cookie returns
   HTTP 503 by default (`provider_unavailable_status`), and the gateway logs
   `kyorux-oidc: provider unavailable (session): ...` (at most once a minute
-  per worker and plugin instance). A logout returns the same status; retry it
+  per worker and plugin instance). If the session cannot be read, a logout
+  returns the same status; retry it
   once Redis is back (if the logout record was already written before a later
   step failed, the login has ended anyway). An unauthenticated browser
   navigation still gets a 302 to the identity provider, but the login cannot
@@ -471,10 +498,12 @@ Sentinel or Cluster settings). Each session request makes a few Redis calls
   a failover, `min-replicas-to-write`, a failed snapshot with
   `stop-writes-on-bgsave-error`). Ordinary session requests keep working:
   they only read, and extending the idle time touches the browser cookie
-  only. Everything that writes answers 503: logins (the callback), logouts,
-  refreshes (with `forward_access_token`; without it the request goes on
-  without an access token), and the periodic save of a session past 3/4 of
-  its rolling timeout.
+  only. Logins (the callback), refreshes with `forward_access_token`, and the
+  periodic save of a session past 3/4 of its rolling timeout return 503 when
+  their writes fail. Without `forward_access_token`, the request continues
+  without an access token. A logout still clears the browser's session cookies
+  and redirects to the provider when its logout endpoint is available,
+  reporting partial logout as described above.
 - **Redis restarts empty.** A restart without persistence or complete dataset
   loss removes the session records and the logout records. Existing cookies
   get HTTP 401 on requests that cannot redirect, and browser navigations

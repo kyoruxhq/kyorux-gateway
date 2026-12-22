@@ -63,10 +63,15 @@
                                           #   `jwt`); auth plugins hide the
                                           #   credential from the upstream;
                                           #   `hmac-auth` without SHA-1 and
-                                          #   with the date and target signed.
+                                          #   with the date and target signed;
+                                          #   proxy-cache requires explicit
+                                          #   shared-cache directives for
+                                          #   Authorization requests and skips
+                                          #   cookie-setting responses.
                                           # - `kong`: Kong 3.9.4's defaults, for
-                                          #   a migration that must behave
-                                          #   exactly as before.
+                                          #   migrations. Proxy-cache always
+                                          #   isolates identities and omits
+                                          #   Set-Cookie on cached responses.
                                           #
                                           # Defaults apply when a plugin is
                                           # created, or when a declarative
@@ -1364,6 +1369,11 @@
 #pg_port = 5432                  # Port of the Postgres server.
 #pg_timeout = 5000               # Defines the timeout (in ms), for connecting,
                                  # reading and writing.
+
+#kyorux_readiness_pg_timeout = 0 # Kyorux: total PostgreSQL budget in ms for
+                                 # GET /status/ready. Set below the probe
+                                 # timeout. Zero keeps Kong's connection check.
+                                 # Does not change pg_timeout or GET /status.
 
 #pg_user = kong                  # Postgres user.
 #pg_password =                   # Postgres user's password.

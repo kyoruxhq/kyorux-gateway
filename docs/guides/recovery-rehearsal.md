@@ -32,10 +32,11 @@ package checksum and registry platform digest before selecting it.
 
 ## Prepare and execute
 
-1. Assign an operator and the other maintainer as reviewer. Inventory the exact
-   candidate SHA, OCI index and both child digests, native hosts, source patches
-   and per-platform digests, matching recovery images, PostgreSQL version,
-   decK/helper images and checksums, harness SHA, environment and commands.
+1. Assign an operator and, by default, the other maintainer as reviewer.
+   Inventory the exact candidate SHA, OCI index and both child digests, native
+   hosts, source patches and per-platform digests, matching recovery images,
+   PostgreSQL version, decK/helper images and checksums, harness SHA,
+   environment and commands.
    Keep a private copy of all images needed for recovery. Freeze these inputs.
 2. Dispatch the private workflow with the full source SHA and OCI index digest.
    It verifies the index bytes and platform labels and runs four cases
@@ -70,15 +71,19 @@ SHA-256; split only files above that limit and bind every part.
 Keep evidence for the lifetime of the supported version, independently of short
 Actions artifact retention. Reports must link any separately retained raw data.
 
-Open the PR first to obtain its number, then set `review_pr` in the manifest.
-After the last evidence commit, the other maintainer reviews the reports/logs
+Open the PR that adds or updates the manifest first to obtain its number, then
+set `review_pr` in the manifest.
+By default, the other maintainer reviews the final reports/logs
 against the frozen artifacts and submits an actual APPROVED GitHub PR review.
-Merge it to main. The release tag points to the original candidate SHA, not the
-evidence commit. The gate checks final-head approval, merged file equality,
-checksums, complete passing coverage and exact image digests at publication.
+If that maintainer is unavailable, follow the
+[one-off review waiver procedure](release.md#one-off-review-waiver) before merge.
+Merge the PR to main and point the release tag at the original candidate SHA.
+The gate checks final-head approval or the recorded waiver, merged file
+equality, the manifest change in that PR, checksums, complete passing coverage
+and exact image digests at publication.
 Any candidate, artifact, evidence or relevant scenario change requires another
-review and matching evidence. Pending rows block; never fill them with assumed
-passes. No initial evidence manifest is supplied by this implementation.
+review decision and matching evidence. Pending rows block; never fill them with
+assumed passes. No initial evidence manifest is supplied by this implementation.
 
 ## Publication and external prerequisites
 
@@ -92,10 +97,10 @@ digest and the failure before retrying. Do not automatically delete it.
 
 The organization was Free and private on 2026-11-23. GitHub's
 [private-environment required reviewers](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments)
-need Enterprise; an environment reference alone gives no approval. The fallback
-is a live GitHub PR review from the other allowlisted maintainer, checked with
-`contents: read` and `pull-requests: read`. Promotion needs package write access
-for this repository. Keep the reviewer allowlist current through reviewed code.
+need Enterprise. The gate reads PR reviews with `pull-requests: read`,
+evidence with `contents: read`, and repository metadata for a waiver.
+Promotion needs package write access for this repository. Keep the reviewer
+allowlist current through reviewed code.
 Restrict release tag creation and workflow/package write access. Free private
 repository protection limitations mean administrators remain trusted; document
 any plan upgrade and configure required checks when available. Do not change

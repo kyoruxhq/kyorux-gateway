@@ -1,5 +1,6 @@
 local constants     = require "kong.constants"
 local http          = require "resty.http"
+local http_utils    = require "kong.tools.http"
 local kong_meta     = require "kong.meta"
 
 
@@ -47,7 +48,13 @@ function azure:access(conf)
   local port = conf.https and 443 or 80
   local uri = fmt("%s://%s:%d", scheme, host, port)
 
-  local request_headers = kong.request.get_headers()
+  -- Kyorux: the body has already been decoded by nginx.
+  local body, err = kong.request.get_raw_body()
+  if not body then
+    return kong.response.exit(413, { message = err })
+  end
+
+  local request_headers = http_utils.get_rebuilt_request_headers()
   request_headers["host"] = nil  -- NOTE: OR return lowercase!
   request_headers["x-functions-key"] = conf.apikey
   request_headers["x-functions-clientid"] = conf.clientid
@@ -57,7 +64,7 @@ function azure:access(conf)
   local res, err = client:request_uri(uri, {
     method = kong.request.get_method(),
     path = path,
-    body = kong.request.get_raw_body(),
+    body = body,
     query = kong.request.get_query(),
     headers = request_headers,
     ssl_verify = conf.https_verify,

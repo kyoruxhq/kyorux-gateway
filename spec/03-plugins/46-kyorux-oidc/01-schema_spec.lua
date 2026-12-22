@@ -44,6 +44,7 @@ describe("Plugin: kyorux-oidc (schema)", function()
     assert.is_true(c.logout_path == nil or c.logout_path == ngx.null)
     assert.equal("generic", c.provider)
     assert.equal(60, c.jwt_cache_ttl)
+    assert.equal(20, c.session_login_rate_limit)
   end)
 
   it("bounds jwt_cache_ttl, with 0 to disable the cache (#206)", function()
@@ -51,6 +52,12 @@ describe("Plugin: kyorux-oidc (schema)", function()
     assert.is_nil(select(2, validate(with({ jwt_cache_ttl = 3600 }))))
     assert.truthy(select(2, validate(with({ jwt_cache_ttl = 3601 }))))
     assert.truthy(select(2, validate(with({ jwt_cache_ttl = -1 }))))
+  end)
+
+  it("validates the session login rate limit, including the opt-out", function()
+    assert.is_nil(select(2, validate(with({ session_login_rate_limit = 0 }))))
+    assert.truthy(select(2, validate(with({ session_login_rate_limit = -1 }))))
+    assert.truthy(select(2, validate(with({ session_login_rate_limit = 1.5 }))))
   end)
 
   it("requires an issuer", function()
@@ -311,7 +318,9 @@ describe("Plugin: kyorux-oidc (schema)", function()
     it("never lets a destination replace the identity headers", function()
       for _, h in ipairs({ "X-Consumer-ID", "x-consumer-custom-id", "X-Consumer-Username",
                            "X-Credential-Identifier", "X-Anonymous-Consumer", "X-Consumer-Groups",
-                           "X-Authenticated-Groups" }) do
+                           "X-Authenticated-Groups", "X_Consumer-ID", "x-Consumer_Custom_Id",
+                           "X_Consumer_Username", "X-Credential_Identifier", "x_Anonymous-Consumer",
+                           "X_Consumer_Groups", "x-Authenticated_Groups" }) do
         local _, err = validate(with({ upstream_headers = { { header = h, claim = "preferred_username" } } }))
         assert.matches("upstream_headers", errmsg(err), nil, true)
         _, err = validate(with({ forward_access_token = h }))
@@ -327,7 +336,8 @@ describe("Plugin: kyorux-oidc (schema)", function()
       for _, h in ipairs({ "X-Forwarded-Host", "x-forwarded-for", "X-Forwarded-Proto", "X-Forwarded-Port",
                            "X-Forwarded-Path", "X-Forwarded-Prefix", "X-Real-IP", "Via", "TE", "Upgrade",
                            "Connection", "X-Kong-Request-Id", "Host", "Proxy", "Proxy-Connection",
-                           "Content-Length", "Transfer-Encoding", "Keep-Alive", "Expect" }) do
+                           "Content-Length", "Transfer-Encoding", "Keep-Alive", "Expect",
+                           "X_Forwarded-Host", "Content_Length" }) do
         local _, err = validate(with({ upstream_headers = { { header = h, claim = "sub" } } }))
         assert.matches("config.upstream_headers cannot be", errmsg(err), nil, true)
         _, err = validate(with({ forward_id_token = h }))
@@ -344,6 +354,13 @@ describe("Plugin: kyorux-oidc (schema)", function()
       _, err = validate(with({ upstream_headers = { { header = "X-User", claim = "sub" },
                                                    { header = "X-User", claim = "email" } } }))
       assert.matches("already set", errmsg(err))
+      _, err = validate(with({ forward_access_token = "X-Token", forward_id_token = "x_ToKeN" }))
+      assert.matches("already set", errmsg(err))
+      _, err = validate(with({ forward_id_token = "X_ID-Token",
+                               upstream_headers = { { header = "x-id_token", claim = "sub" } } }))
+      assert.matches("already set", errmsg(err))
+      _, err = validate(with({ upstream_headers = { { header = "X_User", claim = "sub" } } }))
+      assert.is_nil(err)
     end)
   end)
 

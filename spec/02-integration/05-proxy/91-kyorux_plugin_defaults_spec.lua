@@ -104,18 +104,20 @@ describe("Kyorux plugin defaults [#" .. strategy .. "]", function()
     }))
 
     local plugins = {}
-    local function route_with(name, plugin)
+    local function route_with(name, plugin, config)
       assert.equal(201, (admin("POST", "/services",
         { name = name, url = helpers.mock_upstream_url })))
       assert.equal(201, (admin("POST", "/services/" .. name .. "/routes",
         { name = name, paths = { "/" .. name } })))
-      local status, body = admin("POST", "/routes/" .. name .. "/plugins", { name = plugin })
+      local status, body = admin("POST", "/routes/" .. name .. "/plugins",
+                                 { name = plugin, config = config })
       assert.equal(201, status, body)
       plugins[plugin] = cjson.decode(body)
     end
     route_with("jwt-defaults", "jwt")
     route_with("key-defaults", "key-auth")
     route_with("hmac-defaults", "hmac-auth")
+    route_with("cache-defaults", "proxy-cache", { strategy = "memory" })
 
     assert.equal(201, (admin("POST", "/consumers", { username = "defaults" })))
     assert.equal(201, (admin("POST", "/consumers/defaults/jwt", { key = JWT_ISS, secret = JWT_SECRET })))
@@ -147,6 +149,8 @@ describe("Kyorux plugin defaults [#" .. strategy .. "]", function()
       assert.same({ "hmac-sha256", "hmac-sha384", "hmac-sha512" }, plugins["hmac-auth"].config.algorithms)
       assert.is_true(plugins["hmac-auth"].config.require_signed_date)
       assert.is_true(plugins["hmac-auth"].config.require_signed_target)
+      assert.is_true(plugins["proxy-cache"].config.respect_authorization)
+      assert.is_false(plugins["proxy-cache"].config.cache_set_cookie)
     end)
 
     it("#15 jwt rejects expired tokens and tokens without exp", function()
@@ -221,6 +225,8 @@ describe("Kyorux plugin defaults [#" .. strategy .. "]", function()
       assert.is_false(plugins["key-auth"].config.hide_credentials)
       assert.is_false(plugins["hmac-auth"].config.require_signed_date)
       assert.is_false(plugins["hmac-auth"].config.require_signed_target)
+      assert.is_false(plugins["proxy-cache"].config.respect_authorization)
+      assert.is_true(plugins["proxy-cache"].config.cache_set_cookie)
     end)
 
     it("behaves like Kong 3.9.4", function()

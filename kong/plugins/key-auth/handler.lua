@@ -1,3 +1,4 @@
+local identity_headers = require "kong.tools.identity_headers"
 local encryption = require "kong.kyorux.encryption"
 local constants = require "kong.constants"
 local kong_meta = require "kong.meta"
@@ -74,6 +75,8 @@ end
 
 
 local function set_consumer(consumer, credential)
+  -- Kyorux: clear alternate spellings before setting identity headers.
+  identity_headers.clear(identity_headers.consumer, true)
   kong.client.authenticate(consumer, credential)
 
   local set_header = kong.service.request.set_header
@@ -319,6 +322,8 @@ end
 function KeyAuthHandler:access(conf)
   -- check if preflight request and whether it should be authenticated
   if not conf.run_on_preflight and kong.request.get_method() == "OPTIONS" then
+    -- Kyorux: preserve earlier authenticated identity on skipped preflight.
+    identity_headers.clear(identity_headers.consumer, kong.client.get_credential() ~= nil)
     return
   end
 

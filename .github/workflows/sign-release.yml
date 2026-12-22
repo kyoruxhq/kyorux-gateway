@@ -1,10 +1,14 @@
 name: Sign release image
 
 # Keyless signing from the PUBLIC repository, so the certificate identity users
-# verify is this repository. Run it once per release with the published digest.
+# verify is this repository. Run it once per release with the version and digest.
 on:
   workflow_dispatch:
     inputs:
+      version:
+        description: Published release version (for example 1.0.2)
+        required: true
+        type: string
       digest:
         description: Digest of the published release image (sha256:...)
         required: true
@@ -14,7 +18,7 @@ permissions: {}
 
 jobs:
   sign:
-    if: github.repository == 'kyoruxhq/kyorux-gateway'
+    if: github.repository == 'kyoruxhq/kyorux-gateway' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -22,10 +26,16 @@ jobs:
       packages: write
     env:
       IMAGE: ghcr.io/kyoruxhq/kyorux-gateway
+      VERSION: ${{ inputs.version }}
       DIGEST: ${{ inputs.digest }}
     steps:
-      - name: Validate the digest
-        run: '[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::digest must be sha256:<64 hex>"; exit 1; }'
+      - name: Validate the published release
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be X.Y.Z"; exit 1; }
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::digest must be sha256:<64 hex>"; exit 1; }
+          published=$(skopeo inspect --raw "docker://$IMAGE:$VERSION" | sha256sum | cut -d' ' -f1)
+          [[ "sha256:$published" == "$DIGEST" ]] || { echo "::error::published version digest differs from expected digest"; exit 1; }
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 

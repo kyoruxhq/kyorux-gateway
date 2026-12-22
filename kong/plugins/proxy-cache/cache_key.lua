@@ -7,8 +7,10 @@ local insert = table.insert
 local concat = table.concat
 
 local sha256_hex = require("kong.tools.sha256").sha256_hex
+local cjson = require "cjson.safe"
 
-local _M = {}
+-- Kyorux: keep keys and response formats from earlier releases separate.
+local _M = { VERSION = 2 }
 
 
 local EMPTY = require("kong.tools.table").EMPTY
@@ -100,16 +102,72 @@ end
 _M.prefix_uuid = prefix_uuid
 
 
+-- Kyorux: use only server-side authentication state. Encode the individual
+-- identity components before hashing so their boundaries are unambiguous.
+local function stable_id(id)
+  return type(id) == "string" and id ~= ""
+end
+
+
+function _M.identity_key(consumer, credential, groups, shared)
+  if consumer and not stable_id(consumer.id) then
+    return nil
+  end
+
+  if credential and not stable_id(credential.id) then
+    return nil
+  end
+
+  if credential and credential.issuer and not stable_id(credential.subject) then
+    return nil
+  end
+
+  if groups and type(groups) ~= "table" then
+    return nil
+  end
+
+  if not consumer and not credential then
+    if (groups and next(groups)) or shared.oauth2_userid or shared.kyorux_oidc then
+      return nil
+    end
+    return "anonymous"
+  end
+
+  local oidc = shared.kyorux_oidc
+  local encoded = cjson.encode({
+    consumer and consumer.id or ngx.null,
+    credential and credential.id or ngx.null,
+    credential and credential.username or ngx.null,
+    credential and credential.issuer or ngx.null,
+    credential and credential.subject or ngx.null,
+    credential and credential.subject_kind or ngx.null,
+    shared.oauth2_userid or ngx.null,
+    shared.oauth2_scope or ngx.null,
+    groups or ngx.null,
+    oidc and oidc.scopes or ngx.null,
+  })
+  if encoded then
+    return sha256_hex(encoded)
+  end
+end
+
+
 function _M.build_cache_key(consumer_id, route_id, method, uri,
-                            params_table, headers_table, conf)
+                            params_table, headers_table, conf, identity, authorization)
 
   -- obtain cache key components
   local prefix_digest  = prefix_uuid(consumer_id, route_id)
   local params_digest  = params_key(params_table, conf)
   local headers_digest = headers_key(headers_table, conf)
 
-  return sha256_hex(fmt("%s|%s|%s|%s|%s", prefix_digest, method, uri,
-                                          params_digest, headers_digest))
+  -- Kyorux: partition the key by identity and caching policy, including when
+  -- the request's authorization header was removed before reaching this plugin.
+  return sha256_hex(fmt("v%d|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s",
+                        _M.VERSION, identity or "", tostring(authorization == true),
+                        tostring(conf.respect_authorization ~= false),
+                        tostring(conf.cache_set_cookie == true),
+                        tostring(conf.cache_control == true),
+                        prefix_digest, method, uri, params_digest, headers_digest))
 end
 
 

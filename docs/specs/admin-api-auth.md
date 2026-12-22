@@ -158,25 +158,39 @@ must not mean reading credentials.
   `Content-Length` is dropped.
 - Secret field names: every schema field marked `encrypted = true` in core
   entities and plugin configs (recursively; a Kong Enterprise marker that OSS
-  ignores, but it lists most secrets), plus credentials Kong does not mark:
+  ignores, but it lists most secrets), deprecated shorthand fields whose
+  replacement paths carry a secret, plus credentials Kong does not mark:
   `key`, `secret`, `password`, `client_secret`, `provision_key`,
   `access_token`, `refresh_token`, `code`, `private_key`, `gcp_service_account_json`.
-- Plugin records also preserve header names and mask all configured header
-  values in `http-log` and `opentelemetry`, and in the `add`, `append`
-  and `replace` header operations of `request-transformer`.
-- Redaction by name also covers custom and third-party plugin endpoints and
-  `/cache/:key`. It over-redacts a few non-secret fields that share a name
-  (the jwt credential `key`, which is the issuer); that is the safe direction.
-- Routes that return free text and cannot be redacted are **403** for `ro`:
-  `GET /config` (declarative export) and the `proxy-cache` endpoints.
+- Plugin records preserve header names and mask configured header values in
+  `http-log` and `opentelemetry`. In `request-transformer` and
+  `response-transformer`, `add`, `append` and `replace` preserve field names
+  and mask header, query string, body and JSON values. Replacement URIs are
+  masked in full. `remove` and `rename` remain visible. Upstream active
+  healthchecks preserve header names and mask every header value.
+- Lua source in `pre-function`, `post-function` and logging plugins is masked
+  because it can contain credentials. Function plugins preserve phase names
+  and the number of functions per phase. OIDC extra authorization parameters
+  are also masked.
+- Redaction by name also covers custom and third-party plugin endpoints.
+  It over-redacts a few non-secret fields that share a name
+  (the jwt credential `key`, which is the issuer, or the AI `auth` record when
+  ACME is enabled). Clients should treat a redacted field as a placeholder
+  even when its original type was a record or array.
+- Routes that return opaque data are **403** for `ro`: `GET /config`
+  (declarative export), the `proxy-cache` endpoints, `/cache/:key`, and the
+  collection and individual record endpoints for `/acme_storage` and
+  `/sessions`.
 - A JSON response that cannot be parsed is replaced, not passed through
   (fail closed).
 - Any other **non-JSON** response to a `ro` token is withheld as well: 403 with
   `{"message":"response withheld for a read-only token"}` (#106). Exceptions:
   routes listed in `redact.TEXT_ROUTES` (today only `/metrics`, the Prometheus
   text format), `HEAD` requests, and 204/304 responses, which have no body.
-- `rw` tokens are unchanged (decK dump and backups need the secrets). There is
-  no partial masking (last characters): the value is fully redacted.
+- `rw` tokens retain access to full entity configuration (decK dump and backups
+  need the secrets). Configuration output masks `request_debug_token` for all
+  roles, like other sensitive gateway settings. There is no partial masking
+  of secret values.
 
 **What a custom or third-party Admin API endpoint must meet** for `ro` tokens
 to be safe on it:
@@ -186,17 +200,18 @@ to be safe on it:
    are withheld from `ro` tokens, so such endpoints are unusable with `ro`, not
    unsafe.
 2. Every secret is the value of a field whose name is a secret field name: a
-   schema field marked `encrypted = true`, or one of the names listed above.
+   schema field marked `encrypted = true`, a shorthand for such a field, or
+   one of the names listed above.
    Redaction is by field name at any depth, in objects and arrays alike. A
-   secret under another name (`token`, `api_key`, `auth`...), or embedded in a
-   string together with other text (a URL with credentials in a field whose
+   secret under an unmarked name, or embedded in a string together with other
+   text (a URL with credentials in a field whose
    name is not secret, a log line), **is returned as is**. Plugin authors
    should mark such schema fields `encrypted = true`. If they do not,
    `EXTRA_FIELDS` in `kong/kyorux/redact.lua` must be extended.
 3. Secrets are not part of the response's URL or headers: only the body is
    filtered.
-4. Bundled endpoints that break rule 1 or 2 are listed in `DENIED_ROUTES`
-   (403 for `ro`): `/config` and the `proxy-cache` endpoints.
+4. Bundled endpoints returning opaque data are listed in `DENIED_ROUTES`
+   (403 for `ro`).
 
 The bundled credential plugins are covered by
 `spec/02-integration/04-admin_api/30-kyorux_admin_auth_spec.lua`: key-auth,

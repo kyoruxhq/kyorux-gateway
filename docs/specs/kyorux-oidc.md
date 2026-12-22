@@ -259,6 +259,7 @@ header (all compared case-insensitively).
 | `session_cookie_samesite` | `Lax`, `Strict`, `None` | `Lax` | `Strict` breaks the return from the provider in most browsers; the schema allows it with a warning. |
 | `session_idle_timeout` | integer, seconds | `900` | |
 | `session_absolute_timeout` | integer, seconds | `86400` | |
+| `session_login_rate_limit` | integer, logins per minute | `20` | Per issuer, client and subject on each node, after ID token verification. `0` disables the limit. |
 | `refresh_tokens` | boolean | `true` | Use the refresh token when the access token in the session has expired. With `false`, the session still lasts until its idle or absolute timeout, but an expired access token is no longer forwarded (`forward_access_token`). |
 | `logout_path` | string | *(empty: no logout endpoint)* | Path that ends the session. Only `POST` is accepted (a `GET` cannot log a user out from a third-party page). A plain path, like the one of `redirect_uri`. |
 | `post_logout_redirect_uri` | string (URL) | *(empty)* | Destination after sign-out, fixed in config. |
@@ -431,8 +432,10 @@ the anonymous consumer.
    - A new session is created (new ID, no fixation, and a full absolute
      timeout; an older login of the browser, also one this route's own
      timeouts no longer accept, is ended like a logout and its session
-     destroyed first; if that cannot be recorded, the callback gives 503
-     and creates nothing), then 302 to the original URL. The login gets
+     destroyed first; if recording the previous login's end fails, the
+     gateway logs the failure and continues), then 302 to the original URL.
+     Verified logins above `session_login_rate_limit` return 429 before
+     replacing the previous session. The login gets
      an absolute deadline (login time plus `session_absolute_timeout` of the
      route that created it) that every route enforces. A replayed callback never rewrites the
      pending-login cookie. A cookie that cannot be written gives 500;
@@ -547,7 +550,8 @@ the anonymous consumer.
     the login ends like a logout (§6.5: every copy of its cookie, on every
     route that shares the session) and the request is
     treated as unauthenticated (login or 401). If the end cannot be
-    recorded, 503 and the session stays, so the next request tries again.
+    recorded, the gateway logs the failure and still attempts local session
+    cleanup.
   - Any other failure (unreachable, 5xx, 429, a 200 answer that is not a
     usable token response...): with
     `forward_access_token`, 503 (the upstream needs a valid token) and the
@@ -645,12 +649,13 @@ logout of that login until the login's absolute deadline: in Redis with
 Redis storage, which must not evict it (`maxmemory-policy noeviction`; any
 other policy can evict these records, which carry a TTL); otherwise in the
 node's `kyorux_oidc_state` shared dictionary (§7.1), which never evicts. If
-the record cannot be written (Redis fails or refuses the write, or the
-dictionary is full even after expired entries are reclaimed), the logout
-answers 503 and changes nothing, so the browser can try again; a logout is
-never reported when it did not happen. From then on every copy of the
-login's cookie, including one from before a refresh, and a refresh already
-in progress are refused. With cookie storage the record lives in the
+the record cannot be written, the logout still attempts to end the session
+and grant, clears the browser's session cookies and answers HTTP 503 with
+an explicit partial-logout message. Provider revocation is still attempted
+when configured. A new login can complete even if recording the previous
+login's end fails. Once a record is written, every copy of the login's cookie,
+including one from before a refresh, and a refresh already in progress are
+refused. With cookie storage the record lives in the
 node's shared memory: a configuration reload that keeps the dictionary's
 size keeps it; a full stop and start of the gateway, or a reload that
 resizes `kyorux_oidc_state`, loses it, and a copy of the cookie is then accepted
@@ -709,16 +714,19 @@ accepts a code once, and the nonce binds the ID token), and a refresh result
 lost within its 30 s makes a request with the old cookie refresh again,
 which a provider that rotates refresh tokens rejects, ending that login
 (§6.4). What must not disappear under pressure has its own dictionary,
-`kyorux_oidc_state` (2 MB): logout records. Only requests of logged-in
-users write there: logouts, a new login over a browser's earlier login,
-and rejected refreshes, each record kept until its login's deadline. Refresh
+`kyorux_oidc_state` (16 MB): logout records. Only requests of logged-in
+users write there. Each login has one record, kept until its absolute deadline
+plus five seconds. A capacity warning is logged when free slab pages fall to
+20% or less. Verified new logins use an atomic counter in `kyorux_oidc` per
+issuer, client and subject, with a one-minute TTL and a configurable limit
+(`session_login_rate_limit`, default 20). A callback above the limit returns
+429 before replacing any existing session. These counters may be evicted. Refresh
 locks of cookie-stored sessions have a small dictionary of their own,
 `kyorux_oidc_locks` (1 MB), so a state dictionary full of records never
 stops refreshes (#228); it never evicts either. Document and introspection locks
 live in the cache instead. Every write there uses `safe_add` or `safe_set`, so
-nothing in it is evicted; a full dictionary refuses new entries instead (a
-logout, a new login over an earlier one, or a rejected refresh that must
-record the end of its login then answers 503, §6.5).
+nothing in it is evicted; a full dictionary refuses new entries. Login
+replacement and local logout continue when a record cannot be written (§6.5).
 A full dictionary gives up its expired entries at most once a second per
 worker, since that sweep walks the whole dictionary. A
 lock is a lease with an owner, and counts as held only with more than 1 s
@@ -754,11 +762,11 @@ Introspection answers are cached only if nothing was stored for the token
 while it was asked, active ones only under their lock (§6.2 step 5 for the
 writers without it); a call that could not take the lock (a full cache)
 serves only its own request. Like `prometheus_metrics`, the configuration loader adds
-`lua_shared_dict kyorux_oidc 5m`, `lua_shared_dict kyorux_oidc_state 2m`
+`lua_shared_dict kyorux_oidc 5m`, `lua_shared_dict kyorux_oidc_state 16m`
 and `lua_shared_dict kyorux_oidc_locks 1m` when the plugin is loaded and the operator has not declared them through
 `nginx_http_lua_shared_dict` (`kong/conf_loader/init.lua`, marked
 `-- Kyorux:`; a value can declare several, `a 5m; lua_shared_dict
-kyorux_oidc_state 8m`, and only a whole zone name counts). A custom nginx
+kyorux_oidc_state 32m`, and only a whole zone name counts). A custom nginx
 template that declares one in its `http` block keeps its own declaration,
 and the other declaration of that zone is dropped, leaving any other zone
 of the same value (`kong/cmd/utils/prefix_handler.lua`). A per-worker LRU sits in front of it for parsed keys.
@@ -910,7 +918,10 @@ library's recommendation for every call to the provider.
 - Every header named in `upstream_headers`, `forward_access_token` and
   `forward_id_token` is **removed from the incoming request** before the plugin
   decides anything, so a client can never inject it, even when the claim is
-  missing. The client's `Authorization` header is read before that, so
+  missing. Removal matches names case-insensitively, with hyphens and
+  underscores treated as equivalent. The same matching applies to destination
+  validation and the standard identity headers cleared by the plugin.
+  The client's `Authorization` header is read before that, so
   `forward_access_token = Authorization` does not hide bearer tokens from
   the plugin.
 - With `hide_credentials = true`, the `Authorization` header (when it carries
@@ -929,7 +940,8 @@ library's recommendation for every call to the provider.
   `X-Authenticated-Groups` are removed too; `acl`, which runs after it,
   sets its own. When another plugin authenticated the request (logical OR
   with `anonymous`, or a skipped preflight), the identity headers are that
-  plugin's, but the client's `X-Consumer-Groups` is removed (no bundled
+  plugin's, with any underscore variants of those identity headers removed.
+  The client's `X-Consumer-Groups` is removed (no bundled
   authentication plugin sets it before this one), and so is
   `X-Authenticated-Groups` unless that plugin established groups (the
   `session` plugin sets it with them).

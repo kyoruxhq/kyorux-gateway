@@ -63,6 +63,16 @@ exit_worker_by_lua_block {
 }
 
 > if (role == "traditional" or role == "data_plane") and #proxy_listeners > 0 then
+> -- Kyorux: recover the original path when error_page replaces $uri.
+map $request_uri $kyorux_original_request_path {
+    ~^([^?]+) $1;
+}
+
+map $uri $kyorux_access_log_path {
+    default                $uri;
+    ~^/kong_error_handler$ $kyorux_original_request_path;
+}
+
 # Kyorux (#61): the request line ($request) carries the query string, where
 # credentials often travel (?apikey=, ?jwt=); log method + path unless
 # kyorux_access_log_query is on.
@@ -71,7 +81,7 @@ log_format kong_log_format '$remote_addr - $remote_user [$time_local] '
                            '"$request" $status $body_bytes_sent '
 > else
 log_format kong_log_format '$remote_addr - $remote_user [$time_local] '
-                           '"$request_method $uri $server_protocol" $status $body_bytes_sent '
+                           '"$request_method $kyorux_access_log_path $server_protocol" $status $body_bytes_sent '
 > end
                            '"$http_referer" "$http_user_agent" '
                            'kong_request_id: "$kong_request_id"';

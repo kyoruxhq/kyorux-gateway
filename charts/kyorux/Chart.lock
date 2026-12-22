@@ -1,6 +1,6 @@
 dependencies:
 - name: ingress
-  repository: https://charts.konghq.com
+  repository: file://charts/ingress
   version: 0.24.0
-digest: sha256:8af93e5fbcf2ff281dfc0e40a3b667f03fe2c54d61a0044bd0277d4912e7ed4a
-generated: "2026-12-06T22:40:48.480140552+01:00"
+digest: sha256:3294a956aed58c18660543331c5b4292d35264d72d29b3167a5e6c88a1810373
+generated: "2026-12-21T16:31:30.356004817+01:00"

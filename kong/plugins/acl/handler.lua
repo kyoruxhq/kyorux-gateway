@@ -1,3 +1,4 @@
+local identity_headers = require "kong.tools.identity_headers"
 local constants = require "kong.constants"
 local groups = require "kong.plugins.acl.groups"
 local kong_meta = require "kong.meta"
@@ -128,6 +129,8 @@ function ACLHandler:access(conf)
     return kong.response.error(403, "You cannot consume this service")
   end
 
+  -- Kyorux: group headers reflect the groups selected by ACL.
+  identity_headers.clear(identity_headers.groups)
   if not conf.hide_groups_header and to_be_blocked then
     kong.service.request.set_header(consumer_id and
                                     constants.HEADERS.CONSUMER_GROUPS or

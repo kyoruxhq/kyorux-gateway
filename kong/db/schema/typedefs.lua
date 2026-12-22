@@ -899,6 +899,7 @@ end
 
 typedefs.lua_code = Schema.define {
   type = "map",
+  encrypted = true, -- Kyorux: Lua source can contain credentials.
   keys = { type = "string", len_min = 1, },
   values = { type = "string", len_min = 1, custom_validator = validate_lua_expression },
   description = "Lua code as a key-value map"

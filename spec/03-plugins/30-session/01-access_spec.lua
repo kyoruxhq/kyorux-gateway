@@ -297,6 +297,13 @@ for _, strategy in helpers.each_strategy() do
 
         request.headers.apikey = nil
         request.headers.cookie = cookie
+        request.headers["X_Consumer-ID"] = "client-value"
+        request.headers["x-consumer_Username"] = "client-value"
+        request.headers["X_Credential_Identifier"] = "client-value"
+        request.headers["X_Anonymous_Consumer"] = "client-value"
+        request.headers["X_Consumer_Custom_ID"] = "client-value"
+        request.headers["X_Authenticated_Groups"] = "client-value"
+        request.headers["X_Custom"] = "keep"
 
         client = helpers.proxy_ssl_client()
         res = assert(client:send(request))
@@ -314,6 +321,13 @@ for _, strategy in helpers.each_strategy() do
         assert.equal(nil, json.headers[lower(constants.HEADERS.ANONYMOUS)])
         assert.equal(nil, json.headers[lower(constants.HEADERS.CONSUMER_CUSTOM_ID)])
         assert.equal(nil, json.headers[lower(constants.HEADERS.AUTHENTICATED_GROUPS)])
+        assert.is_nil(rawget(json.headers, "x_consumer-id"))
+        assert.is_nil(rawget(json.headers, "x-consumer_username"))
+        assert.is_nil(rawget(json.headers, "x_credential_identifier"))
+        assert.is_nil(rawget(json.headers, "x_anonymous_consumer"))
+        assert.is_nil(rawget(json.headers, "x_consumer_custom_id"))
+        assert.is_nil(rawget(json.headers, "x_authenticated_groups"))
+        assert.equal("keep", json.headers.x_custom)
       end)
     end)
 
@@ -337,6 +351,8 @@ for _, strategy in helpers.each_strategy() do
 
         request.headers.apikey = nil
         request.headers.cookie = cookie
+        request.headers["X_Authenticated_Groups"] = "client-value"
+        request.headers["X_Custom"] = "keep"
 
         client = helpers.proxy_ssl_client()
         res = assert(client:send(request))
@@ -345,6 +361,8 @@ for _, strategy in helpers.each_strategy() do
 
         local json = cjson.decode(assert.res_status(200, res))
         assert.equal('agents, doubleagents', json.headers[lower(constants.HEADERS.AUTHENTICATED_GROUPS)])
+        assert.is_nil(rawget(json.headers, "x_authenticated_groups"))
+        assert.equal("keep", json.headers.x_custom)
       end)
     end)
   end)

@@ -34,7 +34,15 @@ local function execute(args)
     scheme = "https"
   end
 
-  local url = scheme .. "://" .. status_listener.ip .. ":" .. status_listener.port .. "/status/ready"
+  -- Kyorux: wildcard listeners accept the CLI on the loopback interface.
+  local host = status_listener.ip
+  if host == "0.0.0.0" or host == "*" then
+    host = "127.0.0.1"
+  elseif host == "[::]" or host == "[0000:0000:0000:0000:0000:0000:0000:0000]" then
+    host = "[::1]"
+  end
+  local url = scheme .. "://" .. host .. ":" .. status_listener.port .. "/status/ready"
+  local status = args.resume and "ready" or "draining"
 
   local httpc = http.new()
   httpc:set_timeout(1000)
@@ -46,7 +54,8 @@ local function execute(args)
         ["Content-Type"] = "application/json"
     },
     body = json_encode({
-      status = "draining"
+      status = status,
+      ttl = args.ttl,
     }),
     -- we don't need to verify the SSL certificate for this request
     ssl_verify = false,
@@ -64,7 +73,7 @@ local function execute(args)
     return
   end
 
-  print("Kong's status successfully changed to 'draining'")
+  print(fmt("Kong's status successfully changed to '%s'", status))
 end
 
 
@@ -79,6 +88,8 @@ Example usage:
 Options:
  -c,--conf    (optional string)  configuration file
  -p,--prefix  (optional string)  override prefix directory
+ --ttl        (default 3600)      drain duration in seconds (0 for persistent)
+ --resume                        restore normal readiness checks
 ]]
 
 

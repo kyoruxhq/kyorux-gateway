@@ -1,4 +1,5 @@
 """Exercise build policy with Bazel/dpkg boundaries mocked; no gateway build."""
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -119,6 +120,45 @@ fi
         self.assertIn("KYORUX_BUILD_CACHE=isolated", calls)
         self.assertIn("VERSION=1.0.0-rc.1", calls)
         self.assertNotIn("-dev+", calls)
+
+
+class BazeliskInstallTest(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.root = Path(workspace.name)
+        curl = self.root / "curl"
+        curl.write_text('#!/bin/sh\n[ "$2" = "-o" ] || exit 2\nprintf "synthetic bazelisk" > "$3"\n')
+        curl.chmod(0o755)
+        self.destination = self.root / "bazel"
+        self.checksum = hashlib.sha256(b"synthetic bazelisk").hexdigest()
+
+    def install(self, version, arch, checksum=""):
+        env = {**os.environ, "PATH": str(self.root) + os.pathsep + os.environ["PATH"],
+               "BAZELISK_SHA256": checksum, "TMPDIR": str(self.root)}
+        return subprocess.run(
+            ["bash", str(ROOT / "kyorux/dev/install-bazelisk.sh"), version, arch,
+             str(self.destination)], env=env, capture_output=True, text=True)
+
+    def test_pinned_release_rejects_modified_downloads(self):
+        for arch in ("amd64", "arm64"):
+            with self.subTest(arch=arch):
+                result = self.install("v1.20.0", arch, self.checksum)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("FAILED", result.stdout)
+                self.assertFalse(self.destination.exists())
+
+    def test_custom_release_requires_checksum(self):
+        result = self.install("v1.99.0", "amd64")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pinned SHA-256 checksum", result.stderr)
+        self.assertFalse(self.destination.exists())
+
+    def test_matching_checksum_installs_executable(self):
+        result = self.install("v1.99.0", "arm64", self.checksum)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.destination.read_bytes(), b"synthetic bazelisk")
+        self.assertTrue(os.access(self.destination, os.X_OK))
 
 
 if __name__ == "__main__":

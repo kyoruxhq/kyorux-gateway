@@ -2,6 +2,16 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "adminAuth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "allowInsecure": { "type": "boolean" } }
+    },
+    "adminNetworkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "enabled": { "type": "boolean" } }
+    },
     "kyui": {
       "type": "object",
       "additionalProperties": false,

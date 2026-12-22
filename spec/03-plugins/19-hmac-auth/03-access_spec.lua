@@ -893,6 +893,12 @@ for _, strategy in helpers.each_strategy() do
           path    = "/request",
           body    = {},
           headers = {
+            ["X_Consumer-ID"] = "client-value",
+            ["x-consumer_Username"] = "client-value",
+            ["X_Credential_Identifier"] = "client-value",
+            ["X_Anonymous_Consumer"] = "client-value",
+            ["X_Consumer_Custom_ID"] = "client-value",
+            ["X_Custom"] = "keep",
             ["HOST"]                = "hmacauth.test",
             date                    = date,
             ["proxy-authorization"] = hmacAuth,
@@ -906,6 +912,12 @@ for _, strategy in helpers.each_strategy() do
         assert.equal(consumer.username, parsed_body.headers["x-consumer-username"])
         assert.equal(credential.username, parsed_body.headers["x-credential-identifier"])
         assert.is_nil(parsed_body.headers["x-anonymous-consumer"])
+        assert.is_nil(rawget(parsed_body.headers, "x_consumer-id"))
+        assert.is_nil(rawget(parsed_body.headers, "x-consumer_username"))
+        assert.is_nil(rawget(parsed_body.headers, "x_credential_identifier"))
+        assert.is_nil(rawget(parsed_body.headers, "x_anonymous_consumer"))
+        assert.is_nil(rawget(parsed_body.headers, "x_consumer_custom_id"))
+        assert.equal("keep", parsed_body.headers["x_custom"])
       end)
 
       it("should pass with GET with x-date header", function()

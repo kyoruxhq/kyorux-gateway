@@ -11,7 +11,8 @@ Create `<40-character candidate SHA>.json` with these fields:
 | --- | --- |
 | `schema` | integer `1` |
 | `candidate_sha` | tagged source commit, not evidence PR commit |
-| `review_pr` | integer number of the same-repository evidence PR merged to main |
+| `review_pr` | integer number of the same-repository evidence PR merged to main that adds or modifies this manifest |
+| `review_waiver` | optional object with `approved_by` (merging repository admin's GitHub login), `reason` (non-empty text), and `date` (`YYYY-MM-DD`) |
 | `image` | `ghcr.io/kyoruxhq/kyorux-gateway@sha256:<index>` |
 | `platforms` | object mapping `amd64` and `arm64` to child `sha256:<digest>` |
 | `files` | object mapping each committed report/log path to its hex SHA-256 |
@@ -34,10 +35,12 @@ additionally requires `declarative-load`, `declarative-update`,
 `restart-persistence`, `previous-image-config`.
 
 Pending or failed scenarios can be recorded honestly while preparing a draft;
-they will fail the gate. Counts/strings alone are not approval. The other
-maintainer must inspect the checksum-bound reports/logs and APPROVE the final
-PR head. The gate rejects self-review, non-maintainer review, stale or dismissed
-approval and maintainer changes requested. A changed manifest needs fresh review.
+they will fail the gate. Counts/strings alone are not approval. By default, the
+other maintainer must inspect the checksum-bound reports/logs and APPROVE the final
+PR head. Follow the [one-off waiver procedure](../guides/release.md#one-off-review-waiver)
+if that maintainer is unavailable. The gate rejects self-review, non-maintainer
+review, stale or dismissed approval and maintainer changes requested. A changed
+manifest needs a fresh review decision in the PR that changes it.
 For an early dry validation use `validate()` locally with the candidate SHA and
-a reader for the committed evidence files. The live CLI also requires the real
-merged PR review; do not forge it for a dry run.
+a reader for the committed evidence files. The live CLI also verifies the real
+merged PR and its approval or recorded waiver.
