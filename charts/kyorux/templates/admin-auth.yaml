@@ -1,0 +1,51 @@
+{{- /* Validate the effective environment after the Kong chart's customEnv overrides. */ -}}
+{{- with (dig "ingress" "Subcharts" "gateway" nil .Subcharts) }}
+  {{- if .Values.deployment.kong.enabled }}
+    {{- $env := dict }}
+    {{- range $key, $value := .Values.env }}
+      {{- $_ := set $env (printf "KONG_%s" (upper $key)) $value }}
+    {{- end }}
+    {{- range $key, $value := .Values.customEnv }}
+      {{- $_ := set $env (upper $key) $value }}
+    {{- end }}
+    {{- $auth := toString $env.KONG_KYORUX_ADMIN_AUTH }}
+    {{- $exposure := toString $env.KONG_KYORUX_ADMIN_EXPOSURE }}
+    {{- if and (has $auth (list "off" "false")) (eq $exposure "warn") $.Values.adminAuth.allowInsecure }}
+      {{- /* Explicitly acknowledged unauthenticated configuration. */ -}}
+    {{- else }}
+      {{- if or (not (has $auth (list "on" "true"))) (not (has $exposure (list "warn" "error"))) }}
+        {{- fail "Admin API requires kyorux_admin_auth=on (kyorux_admin_exposure defaults to error). To opt out, explicitly set adminAuth.allowInsecure=true, kyorux_admin_auth=off and kyorux_admin_exposure=warn" }}
+      {{- end }}
+      {{- $gatewayToken := $env.KONG_KYORUX_ADMIN_AUTH_TOKEN }}
+      {{- $gatewayRef := dict }}
+      {{- if kindIs "map" $gatewayToken }}
+        {{- $gatewayRef = dig "valueFrom" "secretKeyRef" (dict) $gatewayToken }}
+      {{- end }}
+      {{- $hashes := $env.KONG_KYORUX_ADMIN_AUTH_TOKENS }}
+      {{- $file := $env.KONG_KYORUX_ADMIN_AUTH_TOKENS_FILE }}
+      {{- $hasRequiredRef := and $gatewayRef.name $gatewayRef.key (not $gatewayRef.optional) }}
+      {{- if not (or $hasRequiredRef $hashes $file) }}
+        {{- fail "Admin API token Secret is required: configure ingress.gateway.env.kyorux_admin_auth_token.valueFrom.secretKeyRef (name and key), or configure named token hashes" }}
+      {{- end }}
+      {{- with $.Subcharts.ingress.Subcharts.controller }}
+        {{- if .Values.ingressController.enabled }}
+          {{- $controllerEnv := dict }}
+          {{- range $key, $value := .Values.ingressController.env }}
+            {{- $_ := set $controllerEnv (printf "CONTROLLER_%s" (upper $key)) $value }}
+          {{- end }}
+          {{- range $key, $value := .Values.ingressController.customEnv }}
+            {{- $_ := set $controllerEnv (upper $key) $value }}
+          {{- end }}
+          {{- $token := $controllerEnv.CONTROLLER_KONG_ADMIN_TOKEN }}
+          {{- $ref := dict }}
+          {{- if kindIs "map" $token }}
+            {{- $ref = dig "valueFrom" "secretKeyRef" (dict) $token }}
+          {{- end }}
+          {{- if not (and $ref.name $ref.key (not $ref.optional)) }}
+            {{- fail "Admin API token Secret is required: configure ingress.controller.ingressController.env.kong_admin_token.valueFrom.secretKeyRef (name and key)" }}
+          {{- end }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}

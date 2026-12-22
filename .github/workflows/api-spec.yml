@@ -25,7 +25,7 @@ permissions:
 jobs:
   api-spec:
     # self-hosted while GitHub-hosted minutes are not available
-    runs-on: ${{ vars.KYORUX_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "kyorux-x64"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.KYORUX_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "kyorux-arm64"]') || 'ubuntu-24.04' }}
     # Python from an image, run with `docker run` on the checkout: the AWS
     # runner host is Amazon Linux 2023, with no prebuilt Python for setup-python.
     env:

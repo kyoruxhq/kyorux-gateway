@@ -24,7 +24,7 @@ local calculate_resource_ttl = require("kong.tools.http").calculate_resource_ttl
 
 
 local STRATEGY_PATH = "kong.plugins.proxy-cache.strategies"
-local CACHE_VERSION = 1
+local CACHE_VERSION = cache_key.VERSION -- Kyorux: versioned cache keys and values
 local EMPTY = require("kong.tools.table").EMPTY
 
 
@@ -48,6 +48,7 @@ local function overwritable_header(header)
   local n_header = lower(header)
 
   return not hop_by_hop_headers[n_header]
+     and n_header ~= "set-cookie" -- Kyorux: cookies are specific to the current response.
      and not ngx_re_match(n_header, "ratelimit-remaining", "jo")
 end
 
@@ -98,8 +99,7 @@ local function cacheable_request(conf, cc)
 
   -- check for explicit disallow directives
   -- TODO note that no-cache isnt quite accurate here
-  if conf.cache_control and (cc["no-store"] or cc["no-cache"] or
-     ngx.var.authorization) then
+  if conf.cache_control and (cc["no-store"] or cc["no-cache"]) then
     return false
   end
 
@@ -107,7 +107,7 @@ local function cacheable_request(conf, cc)
 end
 
 
-local function cacheable_response(conf, cc)
+local function cacheable_response(conf, cc, requires_public)
   -- TODO refactor these searches to O(1)
   do
     local status = kong.response.get_status()
@@ -163,8 +163,15 @@ local function cacheable_response(conf, cc)
     end
   end
 
-  if conf.cache_control and (cc["private"] or cc["no-store"] or cc["no-cache"])
+  if (conf.cache_control or requires_public) and
+     (cc["private"] or cc["no-store"] or cc["no-cache"])
   then
+    return false
+  end
+
+  -- Kyorux: an Authorization request requires an explicit shared-cache directive.
+  if requires_public and not (cc.public == true or cc["must-revalidate"] == true or
+      (type(cc["s-maxage"]) == "number" and cc["s-maxage"] > 0)) then
     return false
   end
 
@@ -240,6 +247,27 @@ function ProxyCacheHandler:access(conf)
   end
 
   local consumer = kong.client.get_consumer()
+  -- Kyorux: isolate every verified identity, including those without a Consumer.
+  local credential = kong.client.get_credential()
+  local authorization = ngx.ctx.KYORUX_HAS_AUTHORIZATION == true
+                     or ngx.var.http_authorization ~= nil
+                     or ngx.var.http_proxy_authorization ~= nil
+  if authorization and not credential then
+    set_header(conf, "X-Cache-Status", "Bypass")
+    return
+  end
+
+  local shared = kong.ctx.shared
+  local groups = shared.authenticated_groups or ngx.ctx.authenticated_groups
+  local identity = cache_key.identity_key(consumer, credential, groups, shared)
+  if not identity then
+    set_header(conf, "X-Cache-Status", "Bypass")
+    return
+  end
+
+  local ctx = kong.ctx.plugin
+  ctx.requires_public = authorization and (conf.respect_authorization ~= false or conf.cache_control)
+
   local route = kong.router.get_route()
   local uri = ngx_re_sub(ngx.var.request, "\\?.*", "", "oj")
 
@@ -254,7 +282,7 @@ function ProxyCacheHandler:access(conf)
                                                    uri,
                                                    kong.request.get_query(),
                                                    kong.request.get_headers(),
-                                                   conf)
+                                                   conf, identity, authorization)
   if err then
     kong.log.err(err)
     return
@@ -268,7 +296,6 @@ function ProxyCacheHandler:access(conf)
     strategy_opts = conf[conf.strategy],
   })
 
-  local ctx = kong.ctx.plugin
   local res, err = strategy:fetch(cache_key)
   if err == "request object not in cache" then -- TODO make this a utils enum err
 
@@ -363,9 +390,22 @@ function ProxyCacheHandler:header_filter(conf)
   local cc = res_cc()
 
   -- if this is a cacheable request, gather the headers and mark it so
-  if cacheable_response(conf, cc) then
+  if cacheable_response(conf, cc, ctx.requires_public) then
     -- TODO: should this use the kong.conf configured limit?
-    proxy_cache.res_headers = resp_get_headers(0, true)
+    local headers = resp_get_headers(0, true)
+    -- Kyorux: opt in to caching the response, while sending cookies only on
+    -- the original response. Inspect raw names to handle multiple cookie fields.
+    for name in pairs(headers) do
+      if lower(name) == "set-cookie" then
+        if conf.cache_set_cookie ~= true then
+          set_header(conf, "X-Cache-Status", "Bypass")
+          ctx.proxy_cache = nil
+          return
+        end
+        headers[name] = nil
+      end
+    end
+    proxy_cache.res_headers = headers
     proxy_cache.res_ttl = conf.cache_control and calculate_resource_ttl(cc) or conf.cache_ttl
 
   else
@@ -381,6 +421,11 @@ function ProxyCacheHandler:body_filter(conf)
   local ctx = kong.ctx.plugin
   local proxy_cache = ctx.proxy_cache
   if not proxy_cache then
+    return
+  end
+
+  -- Kyorux: a later header filter may also have added Set-Cookie.
+  if conf.cache_set_cookie ~= true and ngx.var.sent_http_set_cookie ~= nil then
     return
   end
 

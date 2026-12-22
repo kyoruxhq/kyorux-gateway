@@ -163,6 +163,8 @@ for _, strategy in helpers.all_strategies() do
         client_secret = "web-secret",
         session_secret = SESSION_SECRET,
         session_cookie_secure = false,
+        -- The provider suite reuses the same test account.
+        session_login_rate_limit = 0,
         logout_path = "/anything/logout",
         forward_access_token = "X-Access-Token",
         upstream_headers = {

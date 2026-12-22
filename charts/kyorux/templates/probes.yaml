@@ -1,0 +1,9 @@
+{{- with (dig "ingress" "Subcharts" "gateway" nil .Subcharts) }}
+{{- if hasKey .Values.env "kyorux_readiness_pg_timeout" }}
+  {{- $ms := toString .Values.env.kyorux_readiness_pg_timeout }}
+  {{- $probeMs := mul 1000 .Values.readinessProbe.timeoutSeconds }}
+  {{- if or (not (regexMatch "^[1-9][0-9]*$" $ms)) (gt (int64 $ms) 2147483647) (ge (int64 $ms) $probeMs) }}
+    {{- fail "ingress.gateway.env.kyorux_readiness_pg_timeout must be a positive integer in milliseconds below the readiness probe timeout (maximum 2147483647)" }}
+  {{- end }}
+{{- end }}
+{{- end }}

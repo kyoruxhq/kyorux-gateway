@@ -575,6 +575,12 @@ local function check_and_parse(conf, opts)
     end
   end
 
+  -- Kyorux: zero keeps the original readiness check.
+  local budget = conf.kyorux_readiness_pg_timeout
+  if not budget or budget < 0 or budget > 2147483647 or budget ~= floor(budget) then
+    errors[#errors + 1] = "kyorux_readiness_pg_timeout must be an integer from 0 to 2147483647"
+  end
+
   if conf.pg_max_concurrent_queries < 0 then
     errors[#errors + 1] = "pg_max_concurrent_queries must be greater than 0"
   end

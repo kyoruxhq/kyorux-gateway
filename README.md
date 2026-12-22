@@ -97,18 +97,19 @@ curl -i http://localhost:8000/httpbin/get
 With PostgreSQL, the usual Kong workflow applies (`kong migrations bootstrap`,
 then `kong start`), and the Admin API can be managed with `decK` as usual.
 
-On Kubernetes, use Kong's official Helm chart and swap the image: see
+On Kubernetes, install the Kyorux Helm chart or swap the gateway image in
+Kong's official Helm chart: see
 [docs/guides/kubernetes.md](docs/guides/kubernetes.md).
 
 ### Image provenance
 
 Every image is built from source in CI, scanned with Trivy and shipped with an
-SPDX SBOM. Release images are signed with keyless cosign from this repository (recorded in a public
-transparency log) can be verified with:
+SPDX SBOM. Release images are signed with keyless cosign from the public
+repository and recorded in a public transparency log. Verify one with:
 
 ```bash
-cosign verify ghcr.io/kyoruxhq/kyorux-gateway:1.0.0 \
-  --certificate-identity-regexp 'https://github.com/kyoruxhq/kyorux-gateway/' \
+cosign verify ghcr.io/kyoruxhq/kyorux-gateway:1.0.2 \
+  --certificate-identity 'https://github.com/kyoruxhq/kyorux-gateway/.github/workflows/sign-release.yml@refs/heads/main' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 

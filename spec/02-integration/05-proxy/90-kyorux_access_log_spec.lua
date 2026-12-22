@@ -36,6 +36,16 @@ describe("Kyorux access logs [#" .. strategy .. "]", function()
       service = { id = service.id },
     })
 
+    -- A refused connection makes nginx generate a 502 via error_page.
+    local unreachable = assert(bp.services:insert {
+      url = "http://127.0.0.1:" .. helpers.get_available_port(),
+      retries = 0,
+    })
+    assert(bp.routes:insert {
+      paths = { "/unreachable" },
+      service = { id = unreachable.id },
+    })
+
     local conf = {
       database = strategy,
       -- the fixtures template adds the mock upstream used above
@@ -75,6 +85,21 @@ describe("Kyorux access logs [#" .. strategy .. "]", function()
       assert.is_true(proxy_lines > 0)
     end)
 
+    it("proxy log keeps the original path without the query on a gateway 502", function()
+      local client = helpers.proxy_client()
+      assert.equal(502, request(client, "/unreachable/request?apikey=" .. SECRET))
+      client:close()
+
+      local line
+      helpers.wait_until(function()
+        line = log_content("access.log"):match('[^\n]*"GET /unreachable/request HTTP/1%.1" 502 [^\n]*')
+        return line ~= nil
+      end, 10)
+      assert.is_nil(line:find("?apikey=", 1, true), line)
+      assert.is_nil(line:find(SECRET, 1, true), line)
+      assert.is_nil(line:find("/kong_error_handler", 1, true), line)
+    end)
+
     it("admin log has the route pattern, not the raw path or query", function()
       local client = helpers.admin_client()
       request(client, "/consumers/" .. SECRET .. "/key-auth?x=" .. SECRET)
@@ -105,14 +130,14 @@ describe("Kyorux access logs [#" .. strategy .. "]", function()
     lazy_setup(function() setup({ kyorux_access_log_query = "on" }) end)
     lazy_teardown(function() helpers.stop_kong() end)
 
-    it("restores Kong's request line in the proxy log", function()
+    it("logs Kong's full request line on a gateway 502", function()
       local client = helpers.proxy_client()
-      assert.equal(200, request(client, "/logged/request?apikey=" .. SECRET))
+      assert.equal(502, request(client, "/unreachable/request?apikey=" .. SECRET))
       client:close()
 
       helpers.wait_until(function()
         return log_content("access.log")
-               :find("GET /logged/request?apikey=" .. SECRET .. " HTTP/1.1", 1, true) ~= nil
+               :find('"GET /unreachable/request?apikey=' .. SECRET .. ' HTTP/1.1" 502 ', 1, true) ~= nil
       end, 10)
     end)
   end)

@@ -481,6 +481,12 @@ for _, strategy in helpers.each_strategy() do
           method  = "GET",
           path    = "/request",
           headers = {
+            ["X_Consumer-ID"] = "client-value",
+            ["x-consumer_Username"] = "client-value",
+            ["X_Credential_Identifier"] = "client-value",
+            ["X_Anonymous_Consumer"] = "client-value",
+            ["X_Consumer_Custom_ID"] = "client-value",
+            ["X_Custom"] = "keep",
             ["Authorization"] = authorization,
             ["Host"]          = "jwt1.test",
           }
@@ -490,6 +496,12 @@ for _, strategy in helpers.each_strategy() do
         assert.equal("jwt_tests_consumer", body.headers["x-consumer-username"])
         assert.equal(jwt_secret.key, body.headers["x-credential-identifier"])
         assert.is_nil(body.headers["x-anonymous-consumer"])
+        assert.is_nil(rawget(body.headers, "x_consumer-id"))
+        assert.is_nil(rawget(body.headers, "x-consumer_username"))
+        assert.is_nil(rawget(body.headers, "x_credential_identifier"))
+        assert.is_nil(rawget(body.headers, "x_anonymous_consumer"))
+        assert.is_nil(rawget(body.headers, "x_consumer_custom_id"))
+        assert.equal("keep", body.headers["x_custom"])
       end)
 
       it("accepts gRPC call with credentials", function()

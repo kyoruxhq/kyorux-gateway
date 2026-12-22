@@ -9,7 +9,7 @@ ingress:
     image:
       repository: ghcr.io/kyoruxhq/kyorux-gateway
       # Keep in sync with appVersion. Kong ingress 0.24.0 uses a literal tag.
-      tag: "1.0.0"
+      tag: "1.0.2"
       effectiveSemver: "3.9.4"
     admin:
       type: ClusterIP
@@ -20,13 +20,22 @@ ingress:
     manager:
       enabled: false
     env:
+      kyorux_admin_auth: "on"
+      kyorux_admin_exposure: error
       kyorux_admin_audit_log: /dev/stdout
+
+adminAuth:
+  # Explicit acknowledgement when opting out of Admin API authentication.
+  allowInsecure: false
+
+adminNetworkPolicy:
+  enabled: false
 
 kyui:
   enabled: false
   image:
-    repository: ghcr.io/kyoruxhq/kyui
-    tag: ""
+    repository: ghcr.io/kyoruxhq/kyorux-ui
+    tag: "1.0.2"
     pullSecrets: []
   existingSecret: ""
   bootstrapAdminEmail: ""

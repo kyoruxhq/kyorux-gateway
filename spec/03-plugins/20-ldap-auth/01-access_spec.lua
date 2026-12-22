@@ -352,6 +352,9 @@ for _, ldap_strategy in pairs(ldap_strategies) do
             method  = "GET",
             path    = "/request",
             headers = {
+              ["X_Consumer-ID"] = "client-value",
+              ["X_Credential_Identifier"] = "client-value",
+              ["X_Custom"] = "keep",
               host          = "ldap.test",
               authorization = "ldap " .. ngx.encode_base64("einstein:password")
             }
@@ -360,6 +363,10 @@ for _, ldap_strategy in pairs(ldap_strategies) do
           local value = assert.request(res).has.header("x-credential-identifier")
           assert.are.equal("einstein", value)
           assert.request(res).has_not.header("x-anonymous-username")
+          local body = cjson.decode(assert.res_status(200, res))
+          assert.is_nil(rawget(body.headers, "x_consumer-id"))
+          assert.is_nil(rawget(body.headers, "x_credential_identifier"))
+          assert.equal("keep", body.headers.x_custom)
         end)
         it("authorization fails if credential does has no password encoded in get request", function()
           local res = assert(proxy_client:send {

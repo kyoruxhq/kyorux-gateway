@@ -344,6 +344,8 @@ local CONF_PARSERS = {
   database = { enum = { "postgres", "cassandra", "off" }  },
   pg_port = { typ = "number" },
   pg_timeout = { typ = "number" },
+  -- Kyorux: PostgreSQL deadline for GET /status/ready
+  kyorux_readiness_pg_timeout = { typ = "number" },
   pg_password = { typ = "string" },
   pg_ssl = { typ = "boolean" },
   pg_ssl_verify = { typ = "boolean" },
@@ -622,6 +624,7 @@ local CONF_SENSITIVE = {
   admin_gui_ssl_cert_key = true,
   status_ssl_cert_key = true,
   debug_ssl_cert_key = true,
+  request_debug_token = true, -- Kyorux: request debugging credential
   kyorux_credential_encryption_key = true, -- Kyorux: master key (#23)
   kyorux_admin_auth_tokens = true, -- Kyorux: Admin API token hashes (#2)
   kyorux_admin_auth_token = true,  -- Kyorux: plaintext Admin API token (#2)

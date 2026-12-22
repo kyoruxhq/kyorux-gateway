@@ -23,10 +23,13 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: [ubuntu-24.04]
+            pool: kyorux-x64
+            runner: ubuntu-24.04
           - arch: arm64
-            runner: [ubuntu-24.04-arm]
-    runs-on: ${{ matrix.runner }}
+            pool: kyorux-arm64
+            runner: ubuntu-24.04-arm
+    # One clean machine per job, on either provider.
+    runs-on: ${{ vars.KYORUX_SELF_HOSTED == 'true' && fromJSON(format('["self-hosted", "{0}"]', matrix.pool)) || matrix.runner }}
     timeout-minutes: 180
     permissions:
       contents: read

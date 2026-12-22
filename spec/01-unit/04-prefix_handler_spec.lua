@@ -945,13 +945,31 @@ describe("NGINX conf compiler", function()
           assert.same(injected(), list)
         end)
 
-        it("renders the template's declaration only once", function()
-          local template = "http {\n  lua_shared_dict kyorux_oidc 9m;\n  include 'nginx-kong.conf';\n}\n"
+        local function render(declaration)
+          local template = "http {\n  lua_shared_dict " .. declaration .. ";\n  include 'nginx-kong.conf';\n}\n"
           local conf = assert(conf_loader(nil, { plugins = "bundled" }))
-          dicts(conf.nginx_http_directives, template)
-          local kong_nginx_conf = prefix_handler.compile_kong_conf(conf)
-          assert.not_matches("lua_shared_dict kyorux_oidc 5m", kong_nginx_conf, nil, true)
-          assert.matches("lua_shared_dict kyorux_oidc_state 2m", kong_nginx_conf, nil, true)
+          local nginx_conf = assert(prefix_handler.compile_nginx_conf(conf, template))
+          dicts(conf.nginx_http_directives, nginx_conf)
+          return nginx_conf .. assert(prefix_handler.compile_kong_conf(conf))
+        end
+
+        local function assert_declared_once(rendered, name, size)
+          local sizes = {}
+          for value in rendered:gmatch("lua_shared_dict%s+" .. name .. "%s+([^;]+);") do
+            sizes[#sizes + 1] = value
+          end
+          assert.same({ size }, sizes)
+        end
+
+        it("renders the template's declaration only once and keeps the default state size", function()
+          local rendered = render("kyorux_oidc 9m")
+          assert_declared_once(rendered, "kyorux_oidc", "9m")
+          assert_declared_once(rendered, "kyorux_oidc_state", "16m")
+        end)
+
+        it("renders the template's state size only once", function()
+          local rendered = render("kyorux_oidc_state 2m")
+          assert_declared_once(rendered, "kyorux_oidc_state", "2m")
         end)
       end)
 

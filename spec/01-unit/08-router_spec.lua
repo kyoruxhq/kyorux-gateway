@@ -5926,3 +5926,235 @@ do
     end)
   end)
 end   -- local flavor = "expressions"
+
+
+-- Kyorux: cover positive and negative cache entries through the router API.
+local function cache_test_route(route, test_service)
+  route.id = uuid()
+  return { route = route, service = test_service or service }
+end
+
+
+for _, flavor in ipairs({ "traditional", "traditional_compatible", "expressions" }) do
+  -- As in Kong, the traditional router does not report cache hits to the request.
+  local function assert_cached(expected, ctx)
+    if flavor ~= "traditional" then
+      assert.equal(expected, ctx.route_match_cached)
+    end
+  end
+
+  describe("Router match cache (flavor = " .. flavor .. ")", function()
+    before_each(function()
+      reload_router(flavor)
+    end)
+
+    it("distinguishes single header values from lists", function()
+      local single = flavor == "traditional" and "a, b" or "a,b"
+      local routes = {
+        cache_test_route({ paths = { "/sample" }, headers = { sample = { single } } }),
+        cache_test_route({ paths = { "/sample" }, headers = { sample = { "b" } } }),
+      }
+      local router = assert(new_router(routes))
+
+      router._set_ngx(mock_ngx("GET", "/sample", { sample = single }))
+      assert.equal(routes[1].route.id, assert(router:exec()).route.id)
+
+      router._set_ngx(mock_ngx("GET", "/sample", { sample = { "a", "b" } }))
+      assert.equal(routes[2].route.id, assert(router:exec()).route.id)
+    end)
+
+    it("distinguishes absent headers from empty values in both caches", function()
+      local route = cache_test_route({ paths = { "/sample" }, headers = { sample = { "" } } })
+      local router = assert(new_router({ route }))
+
+      router._set_ngx(mock_ngx("GET", "/sample"))
+      assert.is_nil(router:exec())
+
+      router._set_ngx(mock_ngx("GET", "/sample", { sample = "" }))
+      assert.equal(route.route.id, assert(router:exec()).route.id)
+      local ctx = {}
+      assert.equal(route.route.id, assert(router:exec(ctx)).route.id)
+      assert_cached("pos", ctx)
+
+      router._set_ngx(mock_ngx("GET", "/sample"))
+      ctx = {}
+      assert.is_nil(router:exec(ctx))
+      assert_cached("neg", ctx)
+    end)
+
+    it("keeps HTTP and HTTPS matches separate when a route uses SNI", function()
+      local route = cache_test_route({ paths = { "/sample" }, snis = { "sample.example" },
+                                      protocols = { "http", "https" } })
+      local router = assert(new_router({ route }))
+      router._set_ngx(mock_ngx("GET", "/sample"))
+
+      assert.is_nil(router:exec({ scheme = "https" }))
+      assert.equal(route.route.id, assert(router:exec({ scheme = "http" })).route.id)
+
+      local ctx = { scheme = "https" }
+      assert.is_nil(router:exec(ctx))
+      assert_cached("neg", ctx)
+    end)
+
+    if flavor ~= "traditional" then
+      it("keeps HTTP destination port matches separate", function()
+        local routes = {
+          cache_test_route({ hosts = { "sample.example:8000" } }),
+          cache_test_route({ hosts = { "sample.example:8001" } }),
+        }
+        local router = assert(new_router(routes))
+        router._set_ngx(mock_ngx("GET", "/", { host = "sample.example" }, nil, { server_port = "9000" }))
+        for i, route in ipairs(routes) do
+          assert.equal(route.route.id, assert(router:exec({ host_port = 7999 + i })).route.id)
+        end
+
+        router._set_ngx(mock_ngx("GET", "/", { host = "sample.example:8000" }))
+        assert.equal(routes[1].route.id, assert(router:exec({ host_port = 8001 })).route.id)
+      end)
+    end
+
+    it("preserves repeated header order and ignores the order of header names", function()
+      local route = cache_test_route({ paths = { "/sample" }, headers = {
+        sample = { "a", "b" }, other = { "x" },
+      } })
+      local router = assert(new_router({ route }))
+
+      local values = { "b", "a" }
+      router._set_ngx(mock_ngx("GET", "/sample", { sample = values, other = "x" }))
+      local first = assert(router:exec())
+      assert.same({ "b", "a" }, values)
+
+      router._set_ngx(mock_ngx("GET", "/sample", { other = "x", sample = { "b", "a" } }))
+      local ctx = {}
+      assert.same(first, router:exec(ctx))
+      assert_cached("pos", ctx)
+
+      router._set_ngx(mock_ngx("GET", "/sample", { sample = { "a", "b" }, other = "x" }))
+      local reversed = assert(router:exec())
+      assert.equal(first.route.id, reversed.route.id)
+      if flavor == "traditional" then
+        assert.equal("b", first.matches.headers.sample)
+        assert.equal("a", reversed.matches.headers.sample)
+      end
+    end)
+
+    it("agrees with uncached matching across generated routes and requests", function()
+      local uncached = { get = function() end, set = function() end }
+      local seed = 117
+      local function random_index(count)
+        seed = (seed * 48271) % 2147483647
+        return seed % count + 1
+      end
+
+      local methods = { "GET", "POST" }
+      local values = { "a", "b", "a,b", "a, b", "a|b", "" }
+      for _ = 1, 24 do
+        local routes = {}
+        for i = 1, 4 do
+          routes[i] = cache_test_route({
+            paths = { "/sample/" .. i .. "/" },
+            methods = { methods[random_index(#methods)] },
+            headers = { sample = { values[random_index(#values)] } },
+          })
+        end
+        local router = assert(new_router(routes))
+        local reference = assert(Router.new(deep_copy(routes), uncached, uncached))
+
+        for _ = 1, 24 do
+          local route = routes[random_index(#routes)].route
+          local first = values[random_index(#values)]
+          local second = values[random_index(#values)]
+          local candidates = { first, { first, second }, { second, first }, route.headers.sample[1] }
+          local method = methods[random_index(#methods)]
+          local path = route.paths[1] .. values[random_index(#values)]
+          local headers = { sample = candidates[random_index(#candidates + 1)] }
+          router._set_ngx(mock_ngx(method, path, headers))
+
+          local expected = reference:exec()
+          assert.same(expected, router:exec())
+          local ctx = {}
+          assert.same(expected, router:exec(ctx))
+          assert_cached(expected and "pos" or "neg", ctx)
+        end
+      end
+    end)
+
+    it("keeps stream matches for different destination ports separate", function()
+      reload_router(flavor, "stream")
+      local traditional = require "kong.router.traditional"
+      traditional._set_ngx({ config = { subsystem = "stream" } })
+
+      local stream_service = { protocol = "tcp" }
+      local routes = {
+        cache_test_route({ protocols = { "tcp" }, destinations = { { port = 8000 } } }, stream_service),
+        cache_test_route({ protocols = { "tcp" }, destinations = { { port = 8001 } } }, stream_service),
+      }
+      local router = assert(new_router(routes))
+      router._set_ngx(mock_ngx(nil, nil, nil, nil, { protocol = "TCP", server_port = "9000" }))
+      for i, route in ipairs(routes) do
+        local ctx = { host_port = 7999 + i }
+        assert.equal(route.route.id, assert(router:exec(ctx)).route.id)
+        assert.equal(route.route.id, assert(router:exec(ctx)).route.id)
+        assert_cached("pos", ctx)
+      end
+    end)
+
+    after_each(function()
+      ngx.config.subsystem = "http" -- luacheck: ignore
+      require("kong.router.traditional")._set_ngx({ config = { subsystem = "http" } })
+    end)
+  end)
+end
+
+
+describe("Router match cache (flavor = expressions)", function()
+  it("encodes boundaries between request fields", function()
+    reload_router("expressions")
+    local fields = require("kong.router.fields").new({ "http.path", "http.headers.sample" })
+    local first = fields:get_cache_key({ uri = "/one", headers = { sample = "two|three" } })
+    local second = fields:get_cache_key({ uri = "/one|two", headers = { sample = "three" } })
+    assert.not_equal(first, second)
+  end)
+
+  it("distinguishes bare query arguments from text, including repeated arguments", function()
+    reload_router("expressions")
+    local routes = {
+      cache_test_route({ expression = [[any(http.queries.sample) == ""]], priority = 10 }),
+      cache_test_route({ expression = [[any(http.queries.sample) == "true"]], priority = 10 }),
+    }
+    local router = assert(new_router(routes))
+
+    router._set_ngx(mock_ngx("GET", "/sample"))
+    assert.is_nil(router:exec())
+    for _, values in ipairs({ { true, "true" }, { "", "true" }, { { true, "x" }, { "true", "x" } } }) do
+      for i, value in ipairs(values) do
+        router._set_ngx(mock_ngx("GET", "/sample", nil, { sample = value }))
+        assert.equal(routes[i].route.id, assert(router:exec()).route.id)
+      end
+    end
+  end)
+
+  it("keeps stream protocol matches separate even without an SNI field", function()
+    reload_router("expressions", "stream")
+    local stream_service = { protocol = "tcp" }
+    local routes = {
+      cache_test_route({ expression = [[net.protocol == "tcp"]], priority = 10 }, stream_service),
+      cache_test_route({ expression = [[net.protocol == "udp"]], priority = 10 }, stream_service),
+      cache_test_route({ expression = [[net.protocol == "tls"]], priority = 10 }, stream_service),
+    }
+    local router = assert(new_router(routes))
+
+    for i, vars in ipairs({ { protocol = "TCP" }, { protocol = "UDP" },
+                            { protocol = "TCP", ssl_preread_server_name = "sample.example" } }) do
+      router._set_ngx(mock_ngx(nil, nil, nil, nil, vars))
+      assert.equal(routes[i].route.id, assert(router:exec()).route.id)
+      local ctx = {}
+      assert.equal(routes[i].route.id, assert(router:exec(ctx)).route.id)
+      assert.equal("pos", ctx.route_match_cached)
+    end
+  end)
+
+  after_each(function()
+    ngx.config.subsystem = "http" -- luacheck: ignore
+  end)
+end)

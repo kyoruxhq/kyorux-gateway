@@ -70,6 +70,12 @@ return {
         { http_response_header_for_traceid = { description = "Specifies a custom header for the `trace_id`. If set, the plugin sets the corresponding header in the response.",
               type = "string",
               default = nil }},
+        -- Kyorux: Keep HTTP-derived server span status opt-in.
+        { set_server_span_status_on_5xx = {
+          description = "Set an unset server span status to ERROR when the HTTP response status is 5xx.",
+          type = "boolean",
+          default = false,
+        } },
         { header_type = { description = "All HTTP requests going through the plugin are tagged with a tracing HTTP request. This property codifies what kind of tracing header the plugin expects on incoming requests.",
               type = "string",
               deprecation = {

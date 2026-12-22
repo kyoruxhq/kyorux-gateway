@@ -1,5 +1,8 @@
 local helpers = require "spec.helpers"
 local http = require "resty.http"
+local socket = require "socket"
+local socket_http = require "socket.http"
+local ltn12 = require "ltn12"
 
 local cp_status_port = helpers.get_available_port()
 local dp_status_port = 8100
@@ -59,7 +62,9 @@ for _, strategy in helpers.each_strategy() do
         assert(helpers.start_kong({
           database = strategy,
           nginx_conf = "spec/fixtures/custom_nginx.template",
-          status_listen = "127.0.0.1:8100",
+          status_listen = "0.0.0.0:8100",
+          nginx_status_set_real_ip_from = "0.0.0.0/0",
+          nginx_status_real_ip_header = "X-Forwarded-For",
           nginx_main_worker_processes = 8,
           log_level = "info",
         }))
@@ -67,6 +72,77 @@ for _, strategy in helpers.each_strategy() do
 
       lazy_teardown(function()
         helpers.stop_kong()
+      end)
+
+      local function set_status(status, ttl, expected)
+        local client = assert(helpers.http_client("127.0.0.1", dp_status_port))
+        local res = assert(client:post("/status/ready", {
+          body = { status = status, ttl = ttl },
+          headers = { ["Content-Type"] = "application/json" },
+        }))
+        assert.res_status(expected, res)
+        client:close()
+      end
+
+      it("rejects state changes from a non-local transport peer", function()
+        -- Selecting a UDP destination discovers the outgoing interface without
+        -- sending traffic. Bind the HTTP client to that non-loopback address.
+        local udp = assert(socket.udp())
+        assert(udp:setpeername("192.0.2.1", 9))
+        local source = assert(udp:getsockname())
+        udp:close()
+        assert.not_matches("^127%.", source)
+
+        local function remote_status(method, body)
+          local _, status = socket_http.request {
+            url = "http://127.0.0.1:" .. dp_status_port .. "/status/ready",
+            method = method,
+            headers = {
+              ["content-type"] = "application/json",
+              ["content-length"] = tostring(#body),
+              ["x-forwarded-for"] = "127.0.0.1",
+            },
+            source = ltn12.source.string(body),
+            sink = ltn12.sink.table({}),
+            create = function()
+              local tcp = assert(socket.tcp())
+              assert(tcp:bind(source, 0))
+              return tcp
+            end,
+          }
+          return status
+        end
+
+        helpers.wait_until(function()
+          return verify_status(dp_status_port, 200)
+        end, 10)
+        assert.equal(200, remote_status("GET", ""))
+        assert.equal(403, remote_status("POST", '{"status":"draining"}'))
+        assert(verify_status(dp_status_port, 200))
+        set_status("draining", 0, 204)
+        assert.equal(403, remote_status("POST", '{"status":"ready"}'))
+        assert(verify_status(dp_status_port, 503))
+        set_status("ready", nil, 204)
+      end)
+
+      it("expires a temporary drain and permits explicit recovery", function()
+        set_status("draining", -1, 400)
+        assert(verify_status(dp_status_port, 200))
+        set_status("draining", 1, 204)
+        assert(verify_status(dp_status_port, 503))
+        helpers.wait_until(function()
+          return verify_status(dp_status_port, 200)
+        end, 5)
+
+        set_status("draining", 0, 204)
+        assert(verify_status(dp_status_port, 503))
+        local ok, err, msg = helpers.kong_exec("drain --resume", {
+          prefix = helpers.test_conf.prefix,
+        })
+        assert.equal("", err)
+        assert.equal("Kong's status successfully changed to 'ready'\n", msg)
+        assert.is_true(ok)
+        assert(verify_status(dp_status_port, 200))
       end)
 
       it("should set Kong to 'draining'", function()

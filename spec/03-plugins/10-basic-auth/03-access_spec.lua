@@ -333,6 +333,12 @@ for _, strategy in helpers.each_strategy() do
           method  = "GET",
           path    = "/request",
           headers = {
+            ["X_Consumer-ID"] = "client-value",
+            ["x-consumer_Username"] = "client-value",
+            ["X_Credential_Identifier"] = "client-value",
+            ["X_Anonymous_Consumer"] = "client-value",
+            ["X_Consumer_Custom_ID"] = "client-value",
+            ["X_Custom"] = "keep",
             ["Authorization"] = "Basic Ym9iOmtvbmc=",
             ["Host"]          = "basic-auth1.test"
           }
@@ -342,6 +348,12 @@ for _, strategy in helpers.each_strategy() do
         assert.is_string(json.headers["x-consumer-id"])
         assert.equal("bob", json.headers["x-consumer-username"])
         assert.equal("bob", json.headers["x-credential-identifier"])
+        assert.is_nil(rawget(json.headers, "x_consumer-id"))
+        assert.is_nil(rawget(json.headers, "x-consumer_username"))
+        assert.is_nil(rawget(json.headers, "x_credential_identifier"))
+        assert.is_nil(rawget(json.headers, "x_anonymous_consumer"))
+        assert.is_nil(rawget(json.headers, "x_consumer_custom_id"))
+        assert.equal("keep", json.headers["x_custom"])
       end)
 
     end)
@@ -401,6 +413,12 @@ for _, strategy in helpers.each_strategy() do
           method  = "GET",
           path    = "/request",
           headers = {
+            ["X_Consumer-ID"] = "client-value",
+            ["x-consumer_Username"] = "client-value",
+            ["X_Credential_Identifier"] = "client-value",
+            ["X_Anonymous_Consumer"] = "client-value",
+            ["X_Consumer_Custom_ID"] = "client-value",
+            ["X_Custom"] = "keep",
             ["Host"] = "basic-auth3.test"
           }
         })
@@ -408,6 +426,12 @@ for _, strategy in helpers.each_strategy() do
         assert.equal('true', body.headers["x-anonymous-consumer"])
         assert.equal('no-body', body.headers["x-consumer-username"])
         assert.equal(nil, body.headers["x-credential-identifier"])
+        assert.is_nil(rawget(body.headers, "x_consumer-id"))
+        assert.is_nil(rawget(body.headers, "x-consumer_username"))
+        assert.is_nil(rawget(body.headers, "x_credential_identifier"))
+        assert.is_nil(rawget(body.headers, "x_anonymous_consumer"))
+        assert.is_nil(rawget(body.headers, "x_consumer_custom_id"))
+        assert.equal("keep", body.headers["x_custom"])
       end)
 
       it("works with wrong credentials and username in anonymous", function()

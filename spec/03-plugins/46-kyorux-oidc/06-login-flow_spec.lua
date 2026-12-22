@@ -60,6 +60,7 @@ end
 for _, strategy in helpers.all_strategies() do
   describe("Plugin: kyorux-oidc (browser login, mock provider) [#" .. strategy .. "]", function()
     local provider, proxy_client, rsa, ec, anonymous
+    local state_port = helpers.get_available_port()
 
     lazy_setup(function()
       rsa = tokens.key("RS256", "rsa-1")
@@ -82,6 +83,8 @@ for _, strategy in helpers.all_strategies() do
           redirect_uri = "http://" .. host .. "/callback",
           session_secret = SECRET,
           session_cookie_secure = false,
+          -- The suite shares one mock user across unrelated login scenarios.
+          session_login_rate_limit = 0,
           logout_path = "/anything/logout",
           post_logout_redirect_uri = "http://" .. host .. "/bye",
           allowed_algs = { "RS256", "ES256" },
@@ -98,6 +101,10 @@ for _, strategy in helpers.all_strategies() do
       end
 
       route_with("login.test", web("login.test"))
+      route_with("limited.test", web("limited.test", { session_login_rate_limit = 2 }))
+      route_with("forwarded-headers.test", web("forwarded-headers.test", {
+        forward_id_token = "X-Id-Token",
+      }))
       route_with("entra-refresh.test", web("entra-refresh.test", {
         provider = "entra",
         scopes = { "openid", "offline_access", "api://qa/kyorux.read" },
@@ -220,9 +227,39 @@ for _, strategy in helpers.all_strategies() do
         plugins = "bundled",
         declarative_config = strategy == "off" and helpers.make_yaml_file() or nil,
         nginx_worker_processes = 2,
+        nginx_http_lua_shared_dict = "kyorux_oidc_state 2m",
         -- X-Forwarded-* from the spec client is trusted (logout origin check)
         trusted_ips = "0.0.0.0/0,::/0",
-      }))
+      }, nil, nil, { http_mock = { state = [[
+        server {
+          listen 127.0.0.1:]] .. state_port .. [[;
+          location /fill {
+            content_by_lua_block {
+              local dict = ngx.shared.kyorux_oidc_state
+              -- Match the slab used by logout records (72-byte key and boolean value).
+              dict:flush_expired()
+              local i = 0
+              local ok, err
+              repeat
+                i = i + 1
+                ok, err = dict:safe_set(string.format("fill|%067d", i), true, 60)
+              until not ok
+              ngx.print(err)
+            }
+          }
+          location /clear {
+            content_by_lua_block {
+              local dict = ngx.shared.kyorux_oidc_state
+              for _, key in ipairs(dict:get_keys(0)) do
+                if key:sub(1, 5) == "fill|" then
+                  dict:delete(key)
+                end
+              end
+              ngx.say("ok")
+            }
+          }
+        }
+      ]] } }))
     end)
 
     lazy_teardown(function()
@@ -298,7 +335,7 @@ for _, strategy in helpers.all_strategies() do
       assert.res_status(302, res)
       assert.equal(opts.path or "/anything/app?x=1", res.headers["Location"])
       store_cookies(jar, res)
-      return jar, callback, pre_login
+      return jar, callback, pre_login, response.id_token
     end
 
     local function refreshed(at)
@@ -311,6 +348,14 @@ for _, strategy in helpers.all_strategies() do
     end
 
     describe("login", function()
+      it("limits verified logins per subject without limiting other subjects", function()
+        local claims = { sub = "limited-user" }
+        login("limited.test", { claims = claims })
+        login("limited.test", { claims = claims })
+        login("limited.test", { claims = claims, expect = 429 })
+        login("limited.test", { claims = { sub = "other-user" } })
+      end)
+
       it("sends state, nonce and an S256 challenge, then creates the session", function()
         local _, args = start("login.test")
         assert.equal("code", args.response_type)
@@ -324,6 +369,28 @@ for _, strategy in helpers.all_strategies() do
         assert.equal("user-1", h["x-user"])
         assert.equal("at-1", h["x-access-token"])
         assert.is_nil(h["cookie"])
+      end)
+
+      it("forwards only the session's tokens in configured headers", function()
+        local jar, _, _, id = login("forwarded-headers.test")
+        local h = upstream(proxy("GET", "forwarded-headers.test", "/anything/app", {
+          Cookie = cookie_header(jar),
+          ["X-Access-Token"] = "client",
+          ["X_Access_Token"] = "client",
+          ["x-Access_ToKeN"] = "client",
+          ["X-Id-Token"] = "client",
+          ["X_Id_Token"] = "client",
+          ["x-Id_ToKeN"] = "client",
+          ["X_User"] = "client",
+        }))
+        assert.equal("at-1", h["x-access-token"])
+        assert.equal(id, h["x-id-token"])
+        assert.equal("user-1", h["x-user"])
+        assert.is_nil(h["x_access_token"])
+        assert.is_nil(h["x-access_token"])
+        assert.is_nil(h["x_id_token"])
+        assert.is_nil(h["x-id_token"])
+        assert.is_nil(h["x_user"])
       end)
 
       it("verifies ID tokens signed with any allowed algorithm (ES256)", function()
@@ -1112,7 +1179,7 @@ for _, strategy in helpers.all_strategies() do
         assert.matches("/authorize?", res.headers["Location"], nil, true)
       end)
 
-      it("answers 503 and keeps the session when the logout cannot be recorded", function()
+      it("redirects to provider logout and ends the session when Redis cannot record the logout", function()
         local jar = login("redis.test")
         local cookie = cookie_header(jar)
         local red = require("resty.redis"):new()
@@ -1127,10 +1194,13 @@ for _, strategy in helpers.all_strategies() do
         red:config("set", "maxmemory-policy", policy)
         red:close()
         assert.is_true(ok, res)
-        assert.res_status(503, res)
-        -- nothing was ended: the browser can log out again
-        assert.res_status(200, proxy("GET", "redis.test", "/anything/app", { Cookie = cookie }))
-        assert.res_status(302, proxy("POST", "redis.test", "/anything/logout", { Cookie = cookie }))
+        local body = cjson.decode(assert.res_status(302, res))
+        assert.matches("^" .. (ISS .. "/logout?"):gsub("%p", "%%%0"), res.headers.Location)
+        assert.equal("partial", res.headers["X-Kyorux-Logout-Status"])
+        assert.matches("other copies of the session may remain valid", body.message, nil, true)
+        store_cookies(jar, res)
+        assert.is_nil(session_cookie(jar))
+        assert.is_nil(cookie_header(jar))
         assert.res_status(302, proxy("GET", "redis.test", "/anything/app", { Cookie = cookie }))
       end)
 
@@ -1165,6 +1235,32 @@ for _, strategy in helpers.all_strategies() do
         assert.matches("id_token_hint=", res.headers["Location"], nil, true)
         assert.equal(revoked + 1, #keys(red, "kyorux_oidc:revoked|*"))
         red:close()
+      end)
+
+      it("stores one logout record per login with a bounded lifetime", function()
+        local red = redis_client()
+        finally(function() red:close() end)
+        local existing = {}
+        for _, key in ipairs(keys(red, "kyorux_oidc:revoked|*")) do
+          existing[key] = true
+        end
+        local jar = login("redis-short.test")
+        local cookie = cookie_header(jar)
+        assert.res_status(302, proxy("POST", "redis-short.test", "/anything/logout", { Cookie = cookie }))
+        local recorded = keys(red, "kyorux_oidc:revoked|*")
+        local record
+        for _, key in ipairs(recorded) do
+          if not existing[key] then
+            assert.is_nil(record)
+            record = key
+          end
+        end
+        assert.truthy(record)
+        local ttl = red:ttl(record)
+        assert.is_true(ttl > 0 and ttl <= 65)
+        assert.res_status(302, proxy("POST", "redis-short.test", "/anything/logout", { Cookie = cookie }))
+        assert.equal(#recorded, #keys(red, "kyorux_oidc:revoked|*"))
+        assert.is_true(red:ttl(record) <= ttl + 1)
       end)
 
       it("deletes the earlier grant on a new login, also when its session record is gone", function()
@@ -1253,6 +1349,68 @@ for _, strategy in helpers.all_strategies() do
     end)
 
     describe("logout", function()
+      it("completes a new login and clears browser cookies when logout records cannot be written", function()
+        local jar = {}
+        local _, first = start("login.test", "/anything/one", jar)
+        local _, second = start("login.test", "/anything/two", jar)
+        local client = helpers.http_client("127.0.0.1", state_port)
+        finally(function()
+          assert.res_status(200, client:get("/clear"))
+          client:close()
+        end)
+        helpers.clean_logfile()
+        assert.equal("no memory", assert.res_status(200, client:get("/fill")))
+        for i, args in ipairs({ first, second }) do
+          provider.set({ challenge = args.code_challenge, token_response = cjson.encode({
+            access_token = "at-" .. i, token_type = "Bearer", expires_in = 300, id_token = id_token(args.nonce) }) })
+          local res = proxy("GET", "login.test", "/callback?code=code&state=" .. ngx.escape_uri(args.state),
+                            { Cookie = cookie_header(jar) })
+          assert.res_status(302, res)
+          store_cookies(jar, res)
+        end
+        assert.equal("at-2", upstream(proxy("GET", "login.test", "/anything/app",
+                                            { Cookie = cookie_header(jar) }))["x-access-token"])
+        assert.logfile().has.line("cannot record the end of the previous login: no memory", true)
+        local res = proxy("POST", "login.test", "/anything/logout", { Cookie = cookie_header(jar) })
+        local body = cjson.decode(assert.res_status(302, res))
+        assert.matches("^" .. (ISS .. "/logout?"):gsub("%p", "%%%0"), res.headers.Location)
+        assert.equal("partial", res.headers["X-Kyorux-Logout-Status"])
+        assert.matches("other copies of the session may remain valid", body.message, nil, true)
+        assert.logfile().has.line("cannot record the logout: no memory", true)
+        store_cookies(jar, res)
+        assert.is_nil(cookie_header(jar))
+        assert.res_status(302, proxy("GET", "login.test", "/anything/app", { Cookie = cookie_header(jar) }))
+
+        -- Rejected refreshes still clear the local session while the state store is full.
+        jar = login("login.test", { expires_in = 2 })
+        provider.set({ refresh_status = 400 })
+        ngx.sleep(2.1)
+        res = proxy("GET", "login.test", "/anything/app", { Cookie = cookie_header(jar) })
+        assert.res_status(302, res)
+        store_cookies(jar, res)
+        assert.is_nil(session_cookie(jar))
+        assert.logfile().has.line("cannot record the end of the rejected login: no memory", true)
+      end)
+
+      it("reports partial logout without a provider logout endpoint", function()
+        local jar = login("cognito-nologout.test")
+        local client = helpers.http_client("127.0.0.1", state_port)
+        finally(function()
+          assert.res_status(200, client:get("/clear"))
+          client:close()
+        end)
+        assert.equal("no memory", assert.res_status(200, client:get("/fill")))
+        local res = proxy("POST", "cognito-nologout.test", "/anything/logout", {
+          Cookie = cookie_header(jar),
+        })
+        local body = cjson.decode(assert.res_status(503, res))
+        assert.is_nil(res.headers.Location)
+        assert.equal("partial", res.headers["X-Kyorux-Logout-Status"])
+        assert.matches("other copies of the session may remain valid", body.message, nil, true)
+        store_cookies(jar, res)
+        assert.is_nil(cookie_header(jar))
+      end)
+
       it("ends only this instance's session in a shared cookie", function()
         local jar = login("multi.test", { path = "/anything/a" })
         login("multi.test", { path = "/anything/b", jar = jar, callback = "/callback-b",
@@ -1271,6 +1429,7 @@ for _, strategy in helpers.all_strategies() do
         local res = proxy("POST", "mixed.test", "/anything/logout", { Cookie = cookie_header(jar),
                                                              Authorization = "Bearer " .. t })
         assert.res_status(302, res)
+        assert.is_nil(res.headers["X-Kyorux-Logout-Status"])
         local location = res.headers["Location"]
         assert.matches("^" .. (ISS .. "/logout?"):gsub("%p", "%%%0"), location)
         assert.matches("id_token_hint=", location, nil, true)

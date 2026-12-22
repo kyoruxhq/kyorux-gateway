@@ -565,6 +565,38 @@ do
   end
 end
 
+-- Kyorux: copy only end-to-end headers when making a new HTTP request.
+-- The outbound HTTP client calculates framing from the new body.
+local rebuilt_request_headers = {
+  ["connection"] = true,
+  ["content-length"] = true,
+  ["transfer-encoding"] = true,
+  ["keep-alive"] = true,
+  ["proxy-connection"] = true,
+  ["proxy-authenticate"] = true,
+  ["proxy-authorization"] = true,
+  ["te"] = true,
+  ["trailer"] = true,
+  ["upgrade"] = true,
+  ["expect"] = true,
+}
+
+function _M.get_rebuilt_request_headers()
+  -- Headers named by the client in Connection were already removed before
+  -- plugins ran (runloop/handler.lua). Do not apply that list again: it would
+  -- drop headers that the gateway set since then.
+  local headers = ngx.req.get_headers(0)
+
+  local result = {}
+  for name, value in pairs(headers) do
+    if not rebuilt_request_headers[name] then
+      result[name] = value
+    end
+  end
+  return result
+end
+
+
 -- Parses a HTTP header value into a table of directives
 -- eg: Cache-Control: public, max-age=3600
 --     => { public = true, ["max-age"] = 3600 }

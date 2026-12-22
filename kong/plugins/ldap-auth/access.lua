@@ -1,3 +1,4 @@
+local identity_headers = require "kong.tools.identity_headers"
 local constants = require "kong.constants"
 local ldap = require "kong.plugins.ldap-auth.ldap"
 
@@ -196,6 +197,8 @@ end
 
 
 local function set_consumer(consumer, credential)
+  -- Kyorux: clear alternate spellings before setting identity headers.
+  identity_headers.clear(identity_headers.consumer, true)
   kong.client.authenticate(consumer, credential)
 
   local set_header = kong.service.request.set_header

@@ -1,6 +1,7 @@
 local key_utils = require "kong.plugins.proxy-cache.cache_key"
 local random_string = require("kong.tools.rand").random_string
 local uuid = require("kong.tools.uuid").uuid
+local sha256_hex = require("kong.tools.sha256").sha256_hex
 
 
 describe("prefix_uuid", function()
@@ -55,6 +56,58 @@ describe("prefix_uuid", function()
     it("route_id is non-nil", function()
       assert.not_equal("default", key_utils.prefix_uuid(nil, route1_uuid))
     end)
+  end)
+end)
+
+describe("Kyorux identity cache keys", function()
+  local route = uuid()
+  local consumer = { id = uuid() }
+
+  local function key(identity, conf, authorization)
+    return assert(key_utils.build_cache_key(nil, route, "GET", "/me", {}, {},
+                                           conf or {}, identity, authorization))
+  end
+
+  it("uses unambiguous credential and consumer components", function()
+    local first = assert(key_utils.identity_key({ id = "a:b" }, { id = "c" }, nil, {}))
+    local second = assert(key_utils.identity_key({ id = "a" }, { id = "b:c" }, nil, {}))
+    assert.not_equal(key(first), key(second))
+    assert.not_equal(key(first), key(assert(key_utils.identity_key(nil, { id = "c" }, nil, {}))))
+  end)
+
+  it("requires a stable credential identifier even with a consumer", function()
+    assert.is_nil(key_utils.identity_key(consumer, {}, nil, {}))
+    assert.is_nil(key_utils.identity_key(nil, { id = "" }, nil, {}))
+    assert.is_nil(key_utils.identity_key(nil, { id = "issuer|", issuer = "issuer" }, nil, {}))
+    assert.is_nil(key_utils.identity_key(nil, nil, { "staff" }, {}))
+  end)
+
+  it("includes the authenticated end user and scopes", function()
+    local credential = { id = uuid() }
+    local first = assert(key_utils.identity_key(consumer, credential, nil,
+      { oauth2_userid = "alice", oauth2_scope = "read" }))
+    local second = assert(key_utils.identity_key(consumer, credential, nil,
+      { oauth2_userid = "bob", oauth2_scope = "read" }))
+    local third = assert(key_utils.identity_key(consumer, credential, nil,
+      { oauth2_userid = "alice", oauth2_scope = "write" }))
+    assert.not_equal(key(first), key(second))
+    assert.not_equal(key(first), key(third))
+  end)
+
+  it("uses a separate key when cache policy changes", function()
+    local identity = assert(key_utils.identity_key(nil, { id = "credential" }, nil, {}))
+    assert.not_equal(key(identity, {}, true), key(identity, {}, false))
+    assert.not_equal(key(identity), key(identity, { respect_authorization = false }))
+    assert.not_equal(key(identity), key(identity, { cache_set_cookie = true }))
+    assert.not_equal(key(identity), key(identity, { cache_control = true }))
+  end)
+
+  it("uses stable anonymous keys in a new namespace", function()
+    local anonymous = assert(key_utils.identity_key(nil, nil, nil, {}))
+    local current = key(anonymous)
+    assert.equal(current, key(assert(key_utils.identity_key(nil, nil, nil, {}))))
+    assert.not_equal(current, assert(sha256_hex(route .. "|GET|/me||")))
+    assert.not_equal(current, key(assert(key_utils.identity_key(consumer, nil, nil, {}))))
   end)
 end)
 

@@ -1,15 +1,16 @@
-# Replace the placeholder with the output hash line from kyorux admin-token.
+# Create a Secret with the KIC read/write token in the release namespace.
+# Both containers read the token from the Secret. Additional named tokens can
+# be configured through kyorux_admin_auth_tokens or kyorux_admin_auth_tokens_file.
 ingress:
   gateway:
     env:
       kyorux_admin_auth: "on"
-      kyorux_admin_auth_tokens: "kic:rw:REPLACE_WITH_KIC_TOKEN_SHA256"
+      kyorux_admin_exposure: error
       kyorux_admin_auth_token:
         valueFrom:
           secretKeyRef:
-            name: kyorux-admin-token
+            name: kyorux-kic-token
             key: token
-            optional: true
   controller:
     ingressController:
       env:

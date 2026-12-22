@@ -2,8 +2,8 @@
 --
 -- Plugin schemas ask this module for the default of a field that Kyorux
 -- hardens. `kyorux_plugin_defaults = kyorux` (default) gives the secure value;
--- `kyorux_plugin_defaults = kong` gives Kong 3.9.4's value, so a migration from
--- Kong behaves exactly as before.
+-- `kyorux_plugin_defaults = kong` selects Kong-compatible field values for
+-- migrations.
 --
 -- Defaults only apply when a plugin is created (Kong stores the full config)
 -- or when a declarative file omits the field (DB-less, decK). Plugins that

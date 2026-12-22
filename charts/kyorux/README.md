@@ -1,17 +1,57 @@
 # Kyorux Helm chart
 
 The chart installs Kyorux API Gateway and Kong Ingress Controller. It uses
-Kong's ingress chart 0.24.0 and requires Kubernetes 1.27 or later. KyUI is
-optional.
+a [vendored copy](charts/ingress/NOTICE.md) of Kong's ingress chart 0.24.0,
+including its nested dependencies, and requires Kubernetes 1.27 or later.
+KyUI is optional.
 
-## Gateway only
+## Gateway and ingress controller
 
-From the repository root:
+Create the release namespace and token Secret as described under
+[Admin API authentication](#admin-api-authentication). Use the supplied
+`values-admin-auth.yaml` from the matching release or your own values with the
+appropriate Secret references.
+
+Install a published release from the GitHub Container Registry (replace the
+version with the release you want):
 
 ```sh
-helm repo add kong https://charts.konghq.com
-helm dependency build charts/kyorux
-helm upgrade --install kyorux charts/kyorux -n kyorux --create-namespace
+helm upgrade --install kyorux oci://ghcr.io/kyoruxhq/charts/kyorux \
+  --version 1.0.2 -n kyorux -f values-admin-auth.yaml
+```
+
+All Helm dependencies are included. For a private chart package, log in to
+`ghcr.io` with `helm registry login` using credentials with package read access.
+The cluster still needs access to the configured container images.
+
+For a source checkout, run from the repository root:
+
+```sh
+helm dependency build --skip-refresh charts/kyorux
+helm upgrade --install kyorux charts/kyorux -n kyorux \
+  -f charts/kyorux/values-admin-auth.yaml
+```
+
+The dependency build uses the local pinned chart. `--skip-refresh` also
+prevents Helm from refreshing any unrelated chart repositories you have added.
+
+### Verify the release signature
+
+Use the OCI manifest digest reported by the release workflow and the matching
+Git tag. For example, for release `v1.0.2`, set `digest` to the published
+`sha256:...` value and run:
+
+```sh
+cosign verify "ghcr.io/kyoruxhq/charts/kyorux@$digest" \
+  --certificate-identity https://github.com/kyoruxhq/kyorux-gateway/.github/workflows/publish-chart.yml@refs/tags/v1.0.2 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Install the verified digest with Helm 3.19:
+
+```sh
+helm upgrade --install kyorux "oci://ghcr.io/kyoruxhq/charts/kyorux@$digest" \
+  -n kyorux -f values-admin-auth.yaml
 ```
 
 The gateway needs the image tag listed as `appVersion` in
@@ -21,25 +61,125 @@ private pulls, create a registry Secret and set
 `ingress.gateway.image.pullSecrets` to a list of Secret names.
 
 The proxy is the public entry point. The Admin API uses an internal, headless
-TLS Service for Kong Ingress Controller. By default, clients with cluster
-network access can call it. Enable Admin API authentication on shared clusters
-and restrict network access to the clients that need it.
+TLS Service for Kong Ingress Controller. The chart requires Admin API token
+authentication by default, with `kyorux_admin_exposure=error`. The gateway
+refuses to start with authentication disabled on a non-loopback Admin listener
+when that setting is `error`. Configure the token before rendering the chart.
 
-### Enable Admin API authentication
+### Optional controller image mirror
 
-Create a dedicated read/write token named `kic` using
-`kong kyorux admin-token --name kic --role rw`. Run the command in a private
-terminal and store the token in the release namespace as Secret
-`kyorux-kic-token`, key `token`. Copy [values-admin-auth.yaml](values-admin-auth.yaml)
-outside the chart directory and replace the placeholder hash line with the
-generated line. Pass the copy to the install with `-f`. Admin audit logs
-go to stdout. The overlay also references the optional `kyorux-admin-token`
-Secret, key `token`, for emergency access.
+The default KIC image is `kong/kubernetes-ingress-controller:3.5`. If you
+have a mirror of that image, use the existing upstream image override to pin
+it by digest. For example, after mirroring the image to GHCR:
 
-For a running release, first deploy the controller token with authentication
-set to `"off"`. Once the controller has rolled out, apply the overlay with
-authentication on. This gives the controller time to pick up the token before
-the gateway requires it.
+```yaml
+ingress:
+  controller:
+    ingressController:
+      image:
+        unifiedRepoTag: "ghcr.io/kyoruxhq/kubernetes-ingress-controller@sha256:<digest>"
+        effectiveSemver: "3.5.0"
+```
+
+Replace `<digest>` with the mirror's actual manifest digest and set
+`effectiveSemver` to the semantic version of the mirrored KIC image.
+Configure pull secrets if the mirror requires authentication.
+
+### PostgreSQL gateway probes
+
+The default gateway is DB-less. The chart keeps Kong's HTTP probes at
+`/status` and `/status/ready`. On a PostgreSQL gateway, both can wait for
+the database.
+
+To keep a database outage from triggering liveness restarts, use a Kyorux
+image that supports `kyorux_readiness_pg_timeout` (introduced after 1.0.1).
+Pass [values-postgres-probes.yaml](values-postgres-probes.yaml) after your
+gateway values. The overlay leaves the database mode and credentials alone.
+
+```sh
+helm upgrade --install kyorux charts/kyorux -n kyorux \
+  -f charts/kyorux/values-admin-auth.yaml -f gateway-values.yaml \
+  -f charts/kyorux/values-postgres-probes.yaml
+```
+
+- Liveness runs `kong-health` to check the local nginx PID. It cannot
+  detect a stalled worker while the master process is alive.
+- Readiness still calls `/status/ready`. A failed PostgreSQL check or an
+  expired budget returns HTTP 503. Kubernetes can remove the Pod from
+  service even when cached routes still work. Readiness can recover on
+  the next successful check. The database result is shared for one second
+  across workers. Healthy PostgreSQL connections return to the pool; a probe
+  that cannot acquire the configured query semaphore returns 503.
+  Concurrent probes wait for the in-flight check's result within their
+  PostgreSQL budget and return 503 if that budget expires.
+
+The overlay sets `ingress.gateway.env.kyorux_readiness_pg_timeout` to
+4000 ms and `ingress.gateway.readinessProbe.timeoutSeconds` to 5. When
+overriding them, keep the budget positive and strictly below the probe
+timeout. Leave room for the HTTP response. Other database operations
+and `/status` keep their usual timeouts.
+
+Helm 3.19 can warn about overwriting `livenessProbe.httpGet` when the
+overlay clears it. The rendered liveness probe should contain only the
+`exec` handler.
+
+### Admin API authentication
+
+Create a dedicated read/write token using
+`kong kyorux admin-token --name kic --role rw`. Run the command in a private terminal. Create the release namespace
+and store the plaintext token (without a trailing newline) in Secret
+`kyorux-kic-token`, key `token`. For example, with the token in a private file:
+
+```sh
+kubectl create namespace kyorux
+kubectl -n kyorux create secret generic kyorux-kic-token --from-file=token=/path/to/token
+```
+
+Pass [values-admin-auth.yaml](values-admin-auth.yaml) to Helm. It references
+that Secret from the gateway and the controller. The gateway hashes the
+Secret-backed token and identifies it as `env` in the audit log. Admin audit
+logs go to stdout. To use different Secret names or keys, set the
+`valueFrom.secretKeyRef` values under `ingress.gateway.env.kyorux_admin_auth_token`
+and `ingress.controller.ingressController.env.kong_admin_token` to reference
+Secrets containing the same token. If gateway and controller use different
+namespaces, provision the token in both namespaces. Helm validates the references during rendering, and Kubernetes requires
+the referenced Secret and key when starting the containers. An existing
+configuration using named hashes (`kyorux_admin_auth_tokens` or
+`kyorux_admin_auth_tokens_file`) can still supply the controller token through
+its Secret reference. In that case the existing named token identity is kept.
+If switching an existing named KIC token to the Secret-backed `env` token,
+remove the previous hash entry for that token from the gateway's values, since
+each token must have a unique hash.
+
+For an existing unauthenticated release, first deploy the controller token
+with the following explicit temporary opt-out values, then wait for the
+controller rollout. Apply the authenticated values and remove the opt-out
+when the controller has picked up the token.
+
+```yaml
+# insecure-admin-values.yaml
+adminAuth:
+  allowInsecure: true
+ingress:
+  gateway:
+    env:
+      kyorux_admin_auth: "off"
+      kyorux_admin_exposure: warn
+```
+
+The same values restore the earlier unauthenticated behavior for installations
+that explicitly need it. Keep the Admin API confined to its intended clients.
+
+### Admin API NetworkPolicy
+
+Set `adminNetworkPolicy.enabled=true` on clusters with a NetworkPolicy-capable
+CNI. The policy selects the gateway Pods and allows Admin listener ports from
+the release's ingress controller Pods and, when enabled, its KyUI Pods. Proxy,
+status and other chart-managed listeners retain their normal network access.
+Egress is unaffected. Other Admin API clients need an additional ingress policy
+allowing their Pods. Kubernetes policies are additive, so review any existing
+policies selecting the gateway Pods. For custom `admin_listen` settings, use a
+policy matching your own listener ports. Authentication remains required by default.
 
 ## Gateway with KyUI
 
@@ -53,14 +193,17 @@ Use the same names in your values:
 - When Admin API authentication is on, add `KYUI_KYORUX_TOKEN` to
   `kyui-settings`. Create a separate `console` token with
   `kong kyorux admin-token --name console --role ro` and add its hash line
-  after the controller's hash line, separated by a comma. The default
+  to `ingress.gateway.env.kyorux_admin_auth_tokens` (comma-separated for
+  multiple named tokens). The default
   gateway is DB-less and its configuration is managed through Kubernetes.
   KyUI can inspect it. Use a read/write token only for a writable gateway
   that KyUI should manage.
 - `kyui-database` with key `url` containing the PostgreSQL DSN. Use a
   PostgreSQL 16+ database with a role that can run KyUI's migrations.
 
-Use an accessible KyUI image tag. If the registry requires authentication,
+The chart defaults to the published KyUI image
+`ghcr.io/kyoruxhq/kyorux-ui:1.0.2`. Override the image repository or tag
+if needed. If the registry requires authentication,
 configure `kyui.image.pullSecrets` with the name of a registry Secret. Give the
 gateway a TLS certificate whose SAN includes the Admin Service hostname.
 For the example release, that is `kyorux-gateway-admin.kyorux.svc`. The
@@ -77,9 +220,6 @@ ingress:
       admin_ssl_cert_key: /etc/secrets/gateway-admin-tls/tls.key
 kyui:
   enabled: true
-  image:
-    tag: "<accessible-kyui-tag>"
-    pullSecrets: [registry]
   existingSecret: kyui-settings
   bootstrapAdminEmail: admin@example.test
   database:
@@ -98,7 +238,7 @@ console internal. Its Service listens on port 8080.
 
 ```sh
 helm upgrade --install kyorux charts/kyorux -n kyorux \
-  -f admin-auth-values.yaml -f console-values.yaml
+  -f charts/kyorux/values-admin-auth.yaml -f console-values.yaml
 ```
 
 KyUI seeds the gateway connection only when the console database has no
@@ -153,14 +293,15 @@ and review its Service settings before upgrading. The Kyorux chart disables
 it by default.
 
 ```sh
-helm repo add kong https://charts.konghq.com
-helm dependency build charts/kyorux
+helm dependency build --skip-refresh charts/kyorux
 helm upgrade kong charts/kyorux -n kong --reset-values -f migrated-values.yaml \
-  --dry-run=server --hide-secret
-helm upgrade kong charts/kyorux -n kong --reset-values -f migrated-values.yaml
+  -f charts/kyorux/values-admin-auth.yaml --dry-run=server --hide-secret
+helm upgrade kong charts/kyorux -n kong --reset-values -f migrated-values.yaml \
+  -f charts/kyorux/values-admin-auth.yaml
 ```
 
-Review the dry-run output privately. It can include configuration from
+Provision the token Secret in the `kong` namespace and follow the staged rollout
+above for a previously unauthenticated release. Review the dry-run output privately. It can include configuration from
 existing values. The upgrade keeps Kong's gateway and controller resource
 names and selectors when you carry over the same naming values.
 
@@ -172,12 +313,17 @@ names and selectors when you carry over the same naming values.
 | `ingress.gateway.image.repository` | `ghcr.io/kyoruxhq/kyorux-gateway` | Gateway image. |
 | `ingress.gateway.image.tag` | Chart `appVersion` | Gateway image tag. |
 | `ingress.gateway.image.effectiveSemver` | `3.9.4` | Kong compatibility version for Kyorux tags. |
+| `ingress.controller.ingressController.image.unifiedRepoTag` | Unset | Override the KIC image with an exact repository and digest. |
 | `ingress.gateway.admin` | ClusterIP, TLS only, Ingress disabled | Internal Admin API Service and listeners. |
 | `ingress.gateway.manager.enabled` | `false` | Enable Kong Manager. |
+| `ingress.gateway.env.kyorux_admin_auth` | `"on"` | Require an Admin API token. |
+| `ingress.gateway.env.kyorux_admin_exposure` | `error` | Refuse an unauthenticated non-loopback Admin listener. |
+| `adminAuth.allowInsecure` | `false` | Acknowledge the explicit `off` / `warn` configuration. |
+| `adminNetworkPolicy.enabled` | `false` | Restrict Admin API ingress to the controller and bundled KyUI Pods. |
 | `ingress.gateway.env.kyorux_admin_audit_log` | `/dev/stdout` | Admin audit log destination. |
 | `kyui.enabled` | `false` | Deploy KyUI. |
-| `kyui.image.repository` | `ghcr.io/kyoruxhq/kyui` | Console image. |
-| `kyui.image.tag` | Empty | Required when KyUI is enabled. |
+| `kyui.image.repository` | `ghcr.io/kyoruxhq/kyorux-ui` | Console image. Override it to use a private mirror or another repository. |
+| `kyui.image.tag` | `1.0.2` | Console image version. |
 | `kyui.image.pullSecrets` | `[]` | Registry Secret names for KyUI. |
 | `kyui.existingSecret` | Empty | Required application Secret with the master key and any bootstrap credentials. |
 | `kyui.bootstrapAdminEmail` | Empty | First admin email for a new console database. |

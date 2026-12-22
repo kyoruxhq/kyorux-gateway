@@ -1,0 +1,60 @@
+diff --git a/src/ffi.rs b/src/ffi.rs
+index 519d8fe..32df7fe 100644
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -103,7 +103,13 @@ pub unsafe extern "C" fn router_add_matcher(
+ 
+     let uuid = Uuid::try_parse(uuid).expect("invalid UUID format");
+ 
+-    if let Err(e) = router.add_matcher(priority, uuid, atc) {
++    // A panic must not unwind across the C boundary (it aborts the process).
++    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++        router.add_matcher(priority, uuid, atc)
++    }))
++    .unwrap_or_else(|_| Err("internal error while parsing the expression".to_string()));
++
++    if let Err(e) = res {
+         let errlen = min(e.len(), *errbuf_len);
+         errbuf[..errlen].copy_from_slice(&e.as_bytes()[..errlen]);
+         *errbuf_len = errlen;
+diff --git a/src/parser.rs b/src/parser.rs
+index d89700a..2454255 100644
+--- a/src/parser.rs
++++ b/src/parser.rs
+@@ -244,9 +244,10 @@ fn parse_transform_func(pair: Pair<Rule>) -> ParseResult<Lhs> {
+ // binary_operator = { "==" | "!=" | "~" | "^=" | "=^" | ">=" |
+ //                     ">" | "<=" | "<" | "in" | "not" ~ "in" | "contains" }
+ fn parse_binary_operator(pair: Pair<Rule>) -> BinaryOperator {
+-    let rule = pair.as_str();
++    // The grammar allows any whitespace (or none) between "not" and "in".
++    let rule: String = pair.as_str().split_whitespace().collect();
+     use BinaryOperator as BinaryOp;
+-    match rule {
++    match rule.as_str() {
+         "==" => BinaryOp::Equals,
+         "!=" => BinaryOp::NotEquals,
+         "~" => BinaryOp::Regex,
+@@ -257,7 +258,7 @@ fn parse_binary_operator(pair: Pair<Rule>) -> BinaryOperator {
+         "<=" => BinaryOp::LessOrEqual,
+         "<" => BinaryOp::Less,
+         "in" => BinaryOp::In,
+-        "not in" => BinaryOp::NotIn,
++        "notin" => BinaryOp::NotIn,
+         "contains" => BinaryOp::Contains,
+         _ => unreachable!(),
+     }
+@@ -318,6 +319,14 @@ pub fn parse(source: &str) -> ParseResult<Expression> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn test_not_in_spacing() {
++        let expected = parse("a not in \"x\"").unwrap();
++        for src in ["a notin \"x\"", "a not  in \"x\"", "a not\tin \"x\"", "a not\nin \"x\""] {
++            assert_eq!(format!("{:?}", parse(src).unwrap()), format!("{:?}", expected), "{}", src);
++        }
++    }
++
+     #[test]
+     fn test_bad_syntax() {
+         assert_eq!(

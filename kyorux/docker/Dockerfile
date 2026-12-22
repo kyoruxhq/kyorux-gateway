@@ -9,7 +9,7 @@
 #
 # No BuildKit-only features, so it also builds with the legacy builder.
 
-ARG WOLFI_BASE=cgr.dev/chainguard/wolfi-base@sha256:e9b8c3739e5fb5fc778843a2ce74f8620588c9ddc9c44918cead527abcb0b628
+ARG WOLFI_BASE=cgr.dev/chainguard/wolfi-base@sha256:08fde33c72c0d405d41a7176291e445d12572ce9adc8fe494aa0be6e92f826a5
 
 # --- stage 1: unpack the .deb (no dpkg on Wolfi) ------------------------------
 FROM debian:bookworm-slim AS unpack

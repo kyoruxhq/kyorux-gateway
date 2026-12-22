@@ -30,7 +30,6 @@ local ngx_ERR       = ngx.ERR
 local check_select_params  = utils.check_select_params
 local get_service_info     = utils.get_service_info
 local route_match_stat     = utils.route_match_stat
-local split_host_port      = transform.split_host_port
 local split_routes_and_services_by_path = transform.split_routes_and_services_by_path
 
 
@@ -358,7 +357,8 @@ local function has_capture(captures)
 end
 
 
-function _M:matching(params)
+-- Kyorux: share field accessors and the request context with cache lookup.
+function _M:matching(params, ctx)
   local req_uri = params.uri
   local req_host = params.host
 
@@ -367,14 +367,9 @@ function _M:matching(params)
                       params.dst_ip, params.dst_port,
                       params.sni, params.headers, params.queries)
 
-  local host, port = split_host_port(req_host)
-
-  params.host = host
-  params.port = port
-
   self.context:reset()
 
-  local c, err = self.fields:fill_atc_context(self.context, params)
+  local c, err = self.fields:fill_atc_context(self.context, params, ctx)
 
   if not c then
     return nil, err
@@ -458,8 +453,10 @@ function _M:exec(ctx)
 
   CACHE_PARAMS.uri  = req_uri
   CACHE_PARAMS.host = req_host
+  -- Kyorux: protocol is a routing field and must be available before lookup.
+  CACHE_PARAMS.scheme = ctx and ctx.scheme or var.scheme
 
-  local cache_key = fields:get_cache_key(CACHE_PARAMS)
+  local cache_key = fields:get_cache_key(CACHE_PARAMS, ctx)
 
   -- cache lookup
 
@@ -470,10 +467,8 @@ function _M:exec(ctx)
       return nil
     end
 
-    CACHE_PARAMS.scheme = ctx and ctx.scheme or var.scheme
-
     local err
-    match_t, err = self:matching(CACHE_PARAMS)
+    match_t, err = self:matching(CACHE_PARAMS, ctx)
     if not match_t then
       if err then
         ngx_log(ngx_ERR, "router returned an error: ", err,
@@ -510,17 +505,16 @@ end
 else  -- is stream subsystem
 
 
-function _M:matching(params)
-  local sni = params.sni
-
+-- Kyorux: share field accessors and the request context with cache lookup.
+function _M:matching(params, ctx)
   check_select_params(nil, nil, nil, params.scheme,
                       params.src_ip, params.src_port,
                       params.dst_ip, params.dst_port,
-                      sni)
+                      params.sni)
 
   self.context:reset()
 
-  local c, err = self.fields:fill_atc_context(self.context, params)
+  local c, err = self.fields:fill_atc_context(self.context, params, ctx)
   if not c then
     return nil, err
   end
@@ -548,7 +542,7 @@ function _M:matching(params)
       port = service_port,
     },
     upstream_scheme = service_protocol,
-    upstream_host  = matched_route.preserve_host and sni or nil,
+    upstream_host  = matched_route.preserve_host and params.sni or nil,
   }
 end
 
@@ -583,6 +577,14 @@ function _M:exec(ctx)
 
   CACHE_PARAMS:clear()
 
+  -- Kyorux: set the stream protocol before looking up either cache.
+  if var.protocol == "UDP" then
+    CACHE_PARAMS.scheme = "udp"
+
+  else
+    CACHE_PARAMS.scheme = fields:get_value("tls.sni", CACHE_PARAMS) and "tls" or "tcp"
+  end
+
   local cache_key = fields:get_cache_key(CACHE_PARAMS, ctx)
 
   -- cache lookup
@@ -594,18 +596,8 @@ function _M:exec(ctx)
       return nil
     end
 
-    local scheme
-    if var.protocol == "UDP" then
-      scheme = "udp"
-
-    else
-      scheme = CACHE_PARAMS.sni and "tls" or "tcp"
-    end
-
-    CACHE_PARAMS.scheme = scheme
-
     local err
-    match_t, err = self:matching(CACHE_PARAMS)
+    match_t, err = self:matching(CACHE_PARAMS, ctx)
     if not match_t then
       if err then
         ngx_log(ngx_ERR, "router returned an error: ", err)

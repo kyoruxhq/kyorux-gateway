@@ -133,9 +133,6 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             automake build-essential ca-certificates curl file git libyaml-dev m4 perl \
             pkg-config python3 unzip wget zlib1g-dev
-          curl -fsSL -o /usr/local/bin/bazel \
-            "https://github.com/bazelbuild/bazelisk/releases/download/${BAZELISK_VERSION}/bazelisk-linux-amd64"
-          chmod +x /usr/local/bin/bazel
           git config --global --add safe.directory '*'
           # lua-resty-lmdb's submodule points at git.openldap.org, which goes
           # down; GitHub's LMDB mirror has the same commits (git verifies the
@@ -143,6 +140,9 @@ jobs:
           git config --global url."https://github.com/LMDB/lmdb.git".insteadOf https://git.openldap.org/openldap/openldap.git
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install verified Bazelisk
+        run: bash kyorux/dev/install-bazelisk.sh "$BAZELISK_VERSION" amd64 /usr/local/bin/bazel
 
       - name: Validate Kyorux release identity
         run: |
@@ -484,6 +484,7 @@ jobs:
         id: rehearsal
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_WAIVER_RECORD: release-check-logs/release-review-waiver.json
         run: python3 kyorux/release/check_rehearsal.py
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -523,7 +524,7 @@ jobs:
             kyorux/test/deck-e2e.sh "$ref" hash 2>&1 | tee "release-check-logs/$arch-deck-hash.log"
             kyorux/test/scan-image.sh "$ref" 2>&1 | tee "release-check-logs/$arch-scan.log"
           done
-      - name: Recheck approval immediately before promotion
+      - name: Recheck recovery evidence immediately before promotion
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_EVIDENCE: ${{ steps.rehearsal.outputs.evidence_sha256 }}

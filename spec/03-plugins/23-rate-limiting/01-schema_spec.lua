@@ -30,7 +30,16 @@ describe("Plugin: rate-limiting (schema)", function()
     local ok, _, err = v(config, schema_def)
     assert.truthy(ok)
     assert.is_nil(err)
+    assert.equal("fallback", ok.config.path_mismatch)
   end)
+
+  for _, mode in ipairs({ "fallback", "skip" }) do
+    it("accepts path_mismatch = " .. mode, function()
+      local config = { second = 10, limit_by = "path", path = "/request", path_mismatch = mode }
+      local entity = assert(v(config, schema_def))
+      assert.equal(mode, entity.config.path_mismatch)
+    end)
+  end
 
   describe("errors", function()
     it("limits: smaller unit is less than bigger unit", function()
@@ -69,11 +78,18 @@ describe("Plugin: rate-limiting (schema)", function()
       assert.equal("required field missing", err.config.path)
     end)
 
-    it("is limited by path but the path field is missing", function()
-      local config = { second = 10, limit_by = "path", path =  nil }
+    it("requires a path even when path_mismatch is skip", function()
+      local config = { second = 10, limit_by = "path", path_mismatch = "skip" }
       local ok, err = v(config, schema_def)
       assert.falsy(ok)
       assert.equal("required field missing", err.config.path)
+    end)
+
+    it("rejects an invalid path_mismatch", function()
+      local config = { second = 10, limit_by = "path", path = "/request", path_mismatch = "ignore" }
+      local ok, err = v(config, schema_def)
+      assert.falsy(ok)
+      assert.equal("expected one of: fallback, skip", err.config.path_mismatch)
     end)
 
     it("proper config validates with redis new structure", function()

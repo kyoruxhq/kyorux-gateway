@@ -1,3 +1,4 @@
+local identity_headers = require "kong.tools.identity_headers"
 local constants = require "kong.constants"
 local kong_session = require "kong.plugins.session.session"
 
@@ -11,6 +12,8 @@ local _M = {}
 
 
 local function authenticate(consumer, credential_id, groups)
+  -- Kyorux: clear alternate spellings before setting identity headers.
+  identity_headers.clear(identity_headers.session, true)
   local set_header = kong.service.request.set_header
   local clear_header = kong.service.request.clear_header
 

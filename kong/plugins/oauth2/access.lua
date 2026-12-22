@@ -1,3 +1,4 @@
+local identity_headers = require "kong.tools.identity_headers"
 local url = require "socket.url"
 local constants = require "kong.constants"
 local timestamp = require "kong.tools.timestamp"
@@ -591,7 +592,9 @@ local function issue_token(conf)
 
     -- Check client_id and redirect_uri
     local allowed_redirect_uris, client = get_redirect_uris(client_id)
-    if grant_type ~= GRANT_CLIENT_CREDENTIALS then
+    -- Kyorux: client credentials do not require a redirect URI, but always
+    -- require an existing client.
+    if grant_type ~= GRANT_CLIENT_CREDENTIALS or not client then
       if allowed_redirect_uris then
         local redirect_uri = parameters[REDIRECT_URI] and
           parameters[REDIRECT_URI] or
@@ -624,7 +627,13 @@ local function issue_token(conf)
     if client then
       if client.client_type == CLIENT_TYPE_CONFIDENTIAL then
         local authenticated
-        if client.hash_secret then
+        -- Kyorux: every confidential client must present a nonempty secret.
+        if type(client_secret) ~= "string" or client_secret == ""
+           or type(client.client_secret) ~= "string" or client.client_secret == ""
+        then
+          authenticated = false
+
+        elseif client.hash_secret then
           authenticated = secret.verify(client_secret, client.client_secret)
           if authenticated and secret.needs_rehash(client.client_secret) then
             local pk = kong.db.oauth2_credentials.schema:extract_pk_values(client)
@@ -655,6 +664,13 @@ local function issue_token(conf)
             }
           end
         end
+
+      -- Kyorux: RFC 6749 section 4.4 restricts this grant to confidential clients.
+      elseif grant_type == GRANT_CLIENT_CREDENTIALS then
+        response_params = {
+          [ERROR] = "unauthorized_client",
+          error_description = "Client credentials grant requires a confidential client"
+        }
 
       elseif client.client_type == CLIENT_TYPE_PUBLIC and strip(client_secret) ~= "" then
         response_params = {
@@ -973,7 +989,13 @@ end
 
 
 local function set_consumer(consumer, credential, token)
+  -- Kyorux: clear alternate spellings before setting identity headers.
+  identity_headers.clear(identity_headers.oauth2_consumer, true)
   kong.client.authenticate(consumer, credential)
+
+  -- Kyorux: retain the verified end-user identity and scope for proxy-cache.
+  kong.ctx.shared.oauth2_userid = token and token.authenticated_userid
+  kong.ctx.shared.oauth2_scope = token and token.scope
 
   local set_header = kong.service.request.set_header
   local clear_header = kong.service.request.clear_header
@@ -1156,9 +1178,8 @@ end
 local function logical_OR_authentication(conf)
   if kong.client.get_credential() then
     -- we're already authenticated and in "logical OR" between auth methods -- early exit
-    local clear_header = kong.service.request.clear_header
-    clear_header("X-Authenticated-Scope")
-    clear_header("X-Authenticated-UserId")
+    -- Kyorux: clear all spellings of OAuth2-specific identity headers.
+    identity_headers.clear(identity_headers.oauth2)
     return
   end
 

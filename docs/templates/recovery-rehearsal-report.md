@@ -1,7 +1,7 @@
 # Recovery rehearsal report - DRAFT / NOT RELEASE EVIDENCE
 
 Replace the status only after execution. A report does not itself constitute
-approval; the other maintainer's final-head PR review is checked by CI.
+approval. CI checks the other maintainer's final-head PR review by default.
 
 ## Identity and provenance
 
@@ -56,6 +56,7 @@ passed/failed assertions, incomplete setup and every missing required scenario.
 
 ## Review decision
 
-Link the exact manifest, evidence PR final SHA and GitHub review. Explain why
-these reports prove each required scenario against the recorded artifacts.
+Link the exact manifest, evidence PR final SHA and GitHub review or
+[recorded waiver](../guides/release.md#one-off-review-waiver). Explain why these
+reports prove each required scenario against the recorded artifacts.
 List blockers explicitly. A pending scenario prevents publication.

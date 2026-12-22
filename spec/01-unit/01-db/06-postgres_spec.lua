@@ -114,6 +114,81 @@ describe("kong.db [#postgres] connector", function()
     end)
   end)
 
+  describe(":check_readiness()", function()
+    local probe_connector, pgmoon, original_new, kept, closed, queries, query
+
+    before_each(function()
+      pgmoon = require "pgmoon"
+      original_new = pgmoon.new
+      probe_connector = require "kong.db.strategies.postgres.connector".new({
+        pg_database = "kong",
+        pg_schema = "public",
+        pg_max_concurrent_queries = 1,
+        pg_keepalive_timeout = 1234,
+      })
+      kept, closed, queries = 0, 0, 0
+      query = function() return true end
+      pgmoon.new = function()
+        return {
+          sock_type = "nginx",
+          sock = { getreusedtimes = function() return 1 end },
+          connect = function() return true end,
+          query = function(_, sql)
+            assert.equal("SELECT 1", sql)
+            queries = queries + 1
+            return query()
+          end,
+          keepalive = function(_, timeout)
+            assert.equal(1234, timeout)
+            kept = kept + 1
+            return true
+          end,
+          disconnect = function()
+            closed = closed + 1
+            return true
+          end,
+        }
+      end
+    end)
+
+    after_each(function()
+      pgmoon.new = original_new
+    end)
+
+    it("checks a pooled socket and returns it to the pool", function()
+      assert.is_true(probe_connector:check_readiness(500))
+      assert.equal(1, queries)
+      assert.equal(1, kept)
+      assert.equal(0, closed)
+      assert.equal(1, probe_connector.sem_write:count())
+    end)
+
+    it("closes a failed socket and releases its permit", function()
+      query = function() return nil, "closed" end
+      assert.is_false(probe_connector:check_readiness(500))
+      assert.equal(0, kept)
+      assert.equal(1, closed)
+      assert.equal(1, probe_connector.sem_write:count())
+    end)
+
+    it("does not start a probe when a query holds the permit", function()
+      assert(probe_connector:acquire_query_semaphore_resource("write"))
+      assert.is_false(probe_connector:check_readiness(500))
+      assert.equal(0, queries)
+      assert.equal(0, probe_connector.sem_write:count())
+      probe_connector:release_query_semaphore_resource("write")
+    end)
+
+    it("releases its permit when a probe exceeds its deadline", function()
+      query = function() ngx.sleep(1) end
+      assert.is_false(probe_connector:check_readiness(20))
+      assert.equal(0, kept)
+      assert.equal(1, probe_connector.sem_write:count())
+      query = function() return true end
+      assert.is_true(probe_connector:check_readiness(500))
+    end)
+  end)
+
   describe(":query() semaphore", function()
     describe("max 1", function()
       -- connector in a new scope

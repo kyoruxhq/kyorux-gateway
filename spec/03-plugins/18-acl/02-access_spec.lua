@@ -981,12 +981,18 @@ for _, strategy in helpers.each_strategy() do
       it("should not send x-consumer-groups header when hide_groups_header flag true", function()
         local res = assert(proxy_client:get("/request?apikey=apikey124", {
           headers = {
+            ["X_Consumer-Groups"] = "client-value",
+            ["x-authenticated_Groups"] = "client-value",
+            ["X_Custom"] = "keep",
             ["Host"] = "acl9.test"
           }
         }))
         local body = cjson.decode(assert.res_status(200, res))
         assert.equal(nil, body.headers["x-consumer-groups"])
         assert.equal(nil, body.headers["x-authenticated-groups"])
+        assert.is_nil(rawget(body.headers, "x_consumer-groups"))
+        assert.is_nil(rawget(body.headers, "x-authenticated_groups"))
+        assert.equal("keep", body.headers["x_custom"])
       end)
 
       it("should not send x-authenticated-groups header when hide_groups_header flag true", function()
@@ -1003,23 +1009,35 @@ for _, strategy in helpers.each_strategy() do
       it("should send x-consumer-groups header when hide_groups_header flag false", function()
         local res = assert(proxy_client:get("/request?apikey=apikey124", {
           headers = {
+            ["X_Consumer-Groups"] = "client-value",
+            ["x-authenticated_Groups"] = "client-value",
+            ["X_Custom"] = "keep",
             ["Host"] = "acl10.test"
           }
         }))
         local body = cjson.decode(assert.res_status(200, res))
         assert.equal("admin", body.headers["x-consumer-groups"])
         assert.equal(nil, body.headers["x-authenticated-groups"])
+        assert.is_nil(rawget(body.headers, "x_consumer-groups"))
+        assert.is_nil(rawget(body.headers, "x-authenticated_groups"))
+        assert.equal("keep", body.headers["x_custom"])
       end)
 
       it("should send x-authenticated-groups header when hide_groups_header flag false", function()
         local res = assert(proxy_client:get("/request", {
           headers = {
+            ["X_Consumer-Groups"] = "client-value",
+            ["x-authenticated_Groups"] = "client-value",
+            ["X_Custom"] = "keep",
             ["Host"] = "acl10b.test"
           }
         }))
         local body = cjson.decode(assert.res_status(200, res))
         assert.equal("admin", body.headers["x-authenticated-groups"])
         assert.equal(nil, body.headers["x-consumer-groups"])
+        assert.is_nil(rawget(body.headers, "x_consumer-groups"))
+        assert.is_nil(rawget(body.headers, "x-authenticated_groups"))
+        assert.equal("keep", body.headers["x_custom"])
       end)
 
       it("should work when not denied", function()

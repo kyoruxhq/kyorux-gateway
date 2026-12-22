@@ -930,7 +930,7 @@ local function load(path, custom_conf, opts)
     -- apart from the logout records, so a state dictionary full of records
     -- never stops refreshes
     for _, dict in ipairs({ { "kyorux_oidc", "kyorux_oidc 5m" },
-                            { "kyorux_oidc_state", "kyorux_oidc_state 2m" },
+                            { "kyorux_oidc_state", "kyorux_oidc_state 16m" },
                             { "kyorux_oidc_locks", "kyorux_oidc_locks 1m" } }) do
       local found = declared[dict[1]] == true
 

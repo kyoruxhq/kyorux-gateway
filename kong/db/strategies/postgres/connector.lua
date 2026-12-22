@@ -429,6 +429,44 @@ function _mt:connect(operation)
 end
 
 
+-- Kyorux: use the current credentials so cancellation cannot interrupt a vault rotation lock.
+local function probe_database(config)
+  local conn = reconnect(config)
+  if not conn then
+    return false
+  end
+
+  -- A pooled socket skips the session setup queries and may be stale.
+  local ok = conn.sock:getreusedtimes() == 0 or conn:query("SELECT 1")
+  if ok then
+    setkeepalive(conn, config.keepalive_timeout)
+  else
+    conn:disconnect()
+  end
+  return not not ok
+end
+
+
+-- Kyorux: pg_timeout applies per socket operation, not to the whole handshake.
+function _mt:check_readiness(timeout)
+  -- Take the permit in the parent thread so killing a timed-out probe
+  -- cannot leak it. Readiness must not queue behind ordinary queries.
+  if not self:acquire_query_semaphore_resource("write", 0) then
+    return false
+  end
+  local timer = ngx.thread.spawn(function()
+    ngx.sleep(timeout / 1000)
+    return false
+  end)
+  local probe = ngx.thread.spawn(probe_database, self.config)
+  local ok, ready = ngx.thread.wait(probe, timer)
+  ngx.thread.kill(probe)
+  ngx.thread.kill(timer)
+  self:release_query_semaphore_resource("write")
+  return ok and ready
+end
+
+
 function _mt:connect_migrations()
   return self:connect("write")
 end
@@ -471,7 +509,8 @@ function _mt:setkeepalive()
 end
 
 
-function _mt:acquire_query_semaphore_resource(operation)
+-- Kyorux: readiness can acquire without waiting.
+function _mt:acquire_query_semaphore_resource(operation, timeout)
   local sem = self["sem_" .. operation]
   if not sem then
     return true
@@ -484,7 +523,7 @@ function _mt:acquire_query_semaphore_resource(operation)
     end
   end
 
-  local ok, err = sem:wait(self.config.sem_timeout)
+  local ok, err = sem:wait(timeout or self.config.sem_timeout)
   if not ok then
     return nil, err
   end

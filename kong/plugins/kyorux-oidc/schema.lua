@@ -95,7 +95,7 @@ local function check_destinations(c)
     if not is_set(name) then
       return true
     end
-    local lname = name:lower()
+    local lname = name:lower():gsub("_", "-")
     if lname == "cookie" or (lname == "authorization" and not allow_authorization)
        or IDENTITY_HEADERS[lname] or PROXY_HEADERS[lname]
     then
@@ -434,7 +434,7 @@ return {
                 { header = typedefs.header_name { required = true } },
                 { claim = { type = "string", required = true } },
               } },
-              description = "Claims sent to the upstream as headers. The headers are always removed from the client request first. Not `Authorization` or `Cookie`." } },
+              description = "Claims sent to the upstream as headers. Matching client headers are always removed first, case-insensitively and with hyphens and underscores treated as equivalent. Not `Authorization` or `Cookie`." } },
           { forward_access_token = typedefs.header_name {
               description = "Session methods: send the access token to the upstream in this header. With `Authorization`, the plugin owns that header upstream: the client's value is always removed first." } },
           { forward_id_token = typedefs.header_name {
@@ -454,7 +454,8 @@ return {
               description = "Scopes requested at login. Must include `openid`." } },
           { pkce = { type = "boolean", required = true, default = true,
               description = "Use PKCE (S256) in the authorization code flow." } },
-          { extra_auth_params = { type = "map", keys = { type = "string" }, values = { type = "string" },
+          -- Kyorux: extra authorization parameters can contain credentials.
+          { extra_auth_params = { type = "map", encrypted = true, keys = { type = "string" }, values = { type = "string" },
               description = "Extra authorization request parameters, such as `prompt` or `login_hint`. They are sent to the provider but not checked in the answer: `acr_values` or `max_age` here do not require that authentication level or age." } },
           { session_secret = { type = "string", encrypted = true, referenceable = true,
               description = "Secret that protects the session cookie, at least 32 bytes, the same on every node." } },
@@ -471,6 +472,8 @@ return {
               one_of = { "Lax", "Strict", "None" } } },
           { session_idle_timeout = { type = "integer", required = true, default = 900, between = { 60, 2592000 } } },
           { session_absolute_timeout = { type = "integer", required = true, default = 86400, between = { 60, 31536000 } } },
+          { session_login_rate_limit = { type = "integer", required = true, default = 20, between = { 0, 1000000 },
+              description = "Maximum verified logins per issuer, client and subject per minute on each node. 0 disables the limit." } },
           { refresh_tokens = { type = "boolean", required = true, default = true,
               description = "Use the refresh token when the session's access token has expired." } },
           { logout_path = typedefs.path {

@@ -14,6 +14,7 @@ local RO_TOKEN  = "ro-token-0123456789abcdefghijklmnopqrstuvwxyz"
 -- debug level, so this one is expected in error.log and excluded from that check.
 local QUERY_TOKEN = "query-token-0123456789abcdefghijklmnopqrstuvwxyz"
 local GUI_ORIGIN = "http://admin.kyorux.test:9100"
+local DEBUG_TOKEN = "fixture-request-debug-token"
 
 
 local function tokens_conf()
@@ -61,7 +62,8 @@ describe("Kyorux Admin API auth [#" .. strategy .. "]", function()
   describe("when on", function()
     lazy_setup(function()
       helpers.get_db_utils(strategy, { "services", "routes", "plugins",
-                                       "consumers", "keyauth_credentials",
+                                       "consumers", "upstreams", "keyauth_credentials",
+                                       "acme_storage", "sessions",
                                        "oauth2_credentials", "oauth2_tokens" },
                            { "kyorux-text-api" })
 
@@ -73,6 +75,8 @@ describe("Kyorux Admin API auth [#" .. strategy .. "]", function()
         kyorux_admin_auth_tokens = tokens_conf(),
         admin_gui_listen = "127.0.0.1:9002",
         admin_gui_url = GUI_ORIGIN,
+        request_debug = "off",
+        request_debug_token = DEBUG_TOKEN,
         -- not "debug": test builds compile nginx --with-debug, which logs every
         -- request header at debug level (release builds do not)
         log_level = "info",
@@ -154,6 +158,12 @@ describe("Kyorux Admin API auth [#" .. strategy .. "]", function()
         log_header = "fixture-log-header",
         tracing_header = "fixture-tracing-header",
         transform_header = "fixture-transform-header",
+        transform_value = "fixture-transform-value",
+        redis_password = "fixture-redis-password",
+        consul_token = "fixture-consul-token",
+        vault_token = "fixture-vault-token",
+        healthcheck_header = "fixture-healthcheck-header",
+        lua_code = "fixture-lua-code-value",
         service_account = "fixture-service-account",
       }
       local ids = {}
@@ -177,6 +187,7 @@ describe("Kyorux Admin API auth [#" .. strategy .. "]", function()
           config = {
             http_endpoint = SECRETS.endpoint,
             headers = { ["x-test-log"] = SECRETS.log_header },
+            custom_fields_by_lua = { fixture = "return '" .. SECRETS.lua_code .. "'" },
           },
         }).id
         ids.tracing = create("/plugins", {
@@ -189,13 +200,64 @@ describe("Kyorux Admin API auth [#" .. strategy .. "]", function()
         ids.transform = create("/plugins", {
           name = "request-transformer",
           config = {
-            add = { headers = { "x-test-add:" .. SECRETS.transform_header } },
-            append = { headers = { "x-test-append:" .. SECRETS.transform_header } },
-            replace = { headers = { "x-test-replace:" .. SECRETS.transform_header } },
+            add = { headers = { "x-test-add:" .. SECRETS.transform_header },
+                    querystring = { "value:" .. SECRETS.transform_value },
+                    body = { "value:" .. SECRETS.transform_value } },
+            append = { headers = { "x-test-append:" .. SECRETS.transform_header },
+                       querystring = { "value:" .. SECRETS.transform_value },
+                       body = { "value:" .. SECRETS.transform_value } },
+            replace = { headers = { "x-test-replace:" .. SECRETS.transform_header },
+                        querystring = { "value:" .. SECRETS.transform_value },
+                        body = { "value:" .. SECRETS.transform_value },
+                        uri = "/" .. SECRETS.transform_value },
             rename = { headers = { "x-old-name:x-new-name" } },
             remove = { headers = { "x-test-remove" } },
           },
         }).id
+        ids.response_transform = create("/plugins", {
+          name = "response-transformer",
+          config = { add = { headers = { "x-test:" .. SECRETS.transform_header },
+                             json = { "value:" .. SECRETS.transform_value } } },
+        }).id
+        ids.rate_limiting = create("/plugins", {
+          name = "rate-limiting",
+          config = { minute = 10, policy = "redis", redis_host = "redis.test",
+                     redis_password = SECRETS.redis_password },
+        }).id
+        ids.response_ratelimiting = create("/plugins", {
+          name = "response-ratelimiting",
+          config = { limits = { video = { minute = 10 } }, policy = "redis",
+                     redis = { host = "redis.test", password = SECRETS.redis_password } },
+        }).id
+        ids.acme = create("/plugins", {
+          name = "acme",
+          config = {
+            account_email = "admin@example.test", tos_accepted = true,
+            storage = "shm",
+            storage_config = {
+              redis = { host = "redis.test", auth = SECRETS.redis_password },
+              consul = { host = "consul.test", token = SECRETS.consul_token },
+              vault = { host = "vault.test", token = SECRETS.vault_token },
+            },
+          },
+        }).id
+        ids.upstream = create("/upstreams", {
+          name = "redact-upstream",
+          healthchecks = { active = { headers = { Authorization = { SECRETS.healthcheck_header } } } },
+        }).id
+        ids.acme_storage = create("/acme_storage", {
+          key = "fixture-account", value = "fixture-account-data",
+        }).id
+        ids.session = create("/sessions", {
+          session_id = "fixture-session", data = "fixture-session-data", expires = ngx.time() + 3600,
+        }).id
+        for _, name in ipairs({ "pre-function", "post-function" }) do
+          ids[name] = create("/plugins", {
+            name = name,
+            config = { access = { "return '" .. SECRETS.lua_code .. "'" },
+                       log = { "return '" .. SECRETS.lua_code .. "'" } },
+          }).id
+        end
         ids.ai = create("/plugins", {
           name = "ai-proxy",
           config = {
@@ -324,21 +386,96 @@ describe("Kyorux Admin API auth [#" .. strategy .. "]", function()
           local prefix = "x-test-" .. operation .. ":"
           assert.same({ prefix .. "<redacted>" }, transformer[operation].headers)
           assert.same({ prefix .. SECRETS.transform_header }, writable[operation].headers)
+          for _, field in ipairs({ "querystring", "body" }) do
+            assert.same({ "value:<redacted>" }, transformer[operation][field])
+            assert.same({ "value:" .. SECRETS.transform_value }, writable[operation][field])
+          end
         end
+        assert.equal("<redacted>", transformer.replace.uri)
+        assert.equal("/" .. SECRETS.transform_value, writable.replace.uri)
         assert.same({ "x-old-name:x-new-name" }, transformer.rename.headers)
         assert.same({ "x-test-remove" }, transformer.remove.headers)
         assert.same({ "x-visible-header" }, config(ids.cors, RO).headers)
 
         local ai = config(ids.ai, RO)
-        assert.equal("<redacted>", ai.auth.gcp_service_account_json)
+        assert.equal("<redacted>", ai.auth)
         assert.equal("gemini", ai.model.provider)
         local service_account = config(ids.ai, RW).auth.gcp_service_account_json
         assert.equal(SECRETS.service_account, cjson.decode(service_account).private_key)
+
+        local response_transform = config(ids.response_transform, RO)
+        assert.same({ "x-test:<redacted>" }, response_transform.add.headers)
+        assert.same({ "value:<redacted>" }, response_transform.add.json)
+        assert.same({ "value:" .. SECRETS.transform_value }, config(ids.response_transform, RW).add.json)
+      end)
+
+      it("masks Redis passwords under canonical and legacy names", function()
+        for _, id in ipairs({ ids.rate_limiting, ids.response_ratelimiting }) do
+          local path = "/plugins/" .. id
+          local rw = get(path, RW).config
+          assert.equal(SECRETS.redis_password, rw.redis.password)
+          assert.equal(SECRETS.redis_password, rw.redis_password)
+          local ro = get(path, RO).config
+          assert.equal("<redacted>", ro.redis.password)
+          assert.equal("<redacted>", ro.redis_password)
+          assert.equal("redis.test", ro.redis.host)
+          assert.equal("redis.test", ro.redis_host)
+        end
+      end)
+
+      it("masks all ACME storage credentials", function()
+        local path = "/plugins/" .. ids.acme
+        local rw = get(path, RW).config.storage_config
+        assert.equal(SECRETS.redis_password, rw.redis.password)
+        assert.equal(SECRETS.redis_password, rw.redis.auth)
+        assert.equal(SECRETS.consul_token, rw.consul.token)
+        assert.equal(SECRETS.vault_token, rw.vault.token)
+
+        local ro = get(path, RO).config.storage_config
+        assert.equal("<redacted>", ro.redis.password)
+        assert.equal("<redacted>", ro.redis.auth)
+        assert.equal("<redacted>", ro.consul.token)
+        assert.equal("<redacted>", ro.vault.token)
+        assert.equal("consul.test", ro.consul.host)
+        assert.equal("vault.test", ro.vault.host)
+      end)
+
+      it("masks active healthcheck header values", function()
+        local path = "/upstreams/" .. ids.upstream
+        local rw = get(path, RW).healthchecks.active
+        assert.same({ Authorization = { SECRETS.healthcheck_header } }, rw.headers)
+        local ro = get(path, RO).healthchecks.active
+        assert.same({ Authorization = { "<redacted>" } }, ro.headers)
+        assert.equal(rw.http_path, ro.http_path)
+      end)
+
+      it("masks configured Lua source", function()
+        for _, name in ipairs({ "pre-function", "post-function" }) do
+          local path = "/plugins/" .. ids[name]
+          local rw = get(path, RW).config
+          local ro = get(path, RO).config
+          for _, phase in ipairs({ "access", "log" }) do
+            assert.same({ "return '" .. SECRETS.lua_code .. "'" }, rw[phase])
+            assert.same({ "<redacted>" }, ro[phase])
+          end
+          assert.same({}, ro.rewrite)
+        end
+        local path = "/plugins/" .. ids.plugin
+        assert.equal("<redacted>", get(path, RO).config.custom_fields_by_lua)
+        assert.equal("return '" .. SECRETS.lua_code .. "'", get(path, RW).config.custom_fields_by_lua.fixture)
+      end)
+
+      it("does not return the configured request debug token", function()
+        for _, headers in ipairs({ RO, RW }) do
+          local root, body = get("/", headers)
+          assert.equal("******", root.configuration.request_debug_token)
+          assert.not_matches(DEBUG_TOKEN, body, nil, true)
+        end
       end)
 
       it("ro collections and nested endpoints never carry a secret", function()
         for _, path in ipairs({ "/key-auths", "/jwts", "/basic-auths", "/hmac-auths",
-                                "/certificates", "/plugins",
+                                "/certificates", "/plugins", "/upstreams",
                                 "/consumers/redact-user/key-auth",
                                 "/consumers/redact-user/jwt",
                                 "/oauth2", "/oauth2_tokens",
@@ -351,6 +488,17 @@ describe("Kyorux Admin API auth [#" .. strategy .. "]", function()
 
       it("ro cannot read free-text routes", function()
         assert.equal(403, (send("GET", "/config", RO)))
+      end)
+
+      it("opaque cache and storage values require rw", function()
+        assert.equal("fixture-account-data", get("/acme_storage/" .. ids.acme_storage, RW).value)
+        assert.equal("fixture-session-data", get("/sessions/" .. ids.session, RW).data)
+        for _, path in ipairs({ "/acme_storage", "/acme_storage/" .. ids.acme_storage,
+                                "/sessions", "/sessions/" .. ids.session,
+                                "/cache/fixture-cache-key" }) do
+          assert.equal(403, (send("GET", path, RO)))
+        end
+        assert.equal(404, (send("GET", "/cache/fixture-cache-key", RW)))
       end)
 
       it("ro responses stay valid JSON with nulls and paging", function()
@@ -615,6 +763,36 @@ describe("Kyorux Admin API auth [#off] DB-less /config", function()
     assert.equal(403, (send("POST", "/config", h, cfg)))
     h["Kong-Admin-Token"] = RW_TOKEN
     assert.equal(201, (send("POST", "/config", h, cfg)))
+  end)
+
+  it("masks canonical and legacy credentials in declarative plugin reads", function()
+    local secret = "fixture-dbless-redis-password"
+    local cfg = { config = [[
+_format_version: "3.0"
+plugins:
+  - name: rate-limiting
+    config:
+      minute: 10
+      policy: redis
+      redis:
+        host: redis.test
+        password: ]] .. secret .. "\n" }
+    local rw = { ["Content-Type"] = "application/json", ["Kong-Admin-Token"] = RW_TOKEN }
+    local ro = { ["Kong-Admin-Token"] = RO_TOKEN }
+    assert.equal(201, (send("POST", "/config", rw, cfg)))
+
+    local status, body = send("GET", "/plugins", rw)
+    assert.equal(200, status, body)
+    local config = cjson.decode(body).data[1].config
+    assert.equal(secret, config.redis.password)
+    assert.equal(secret, config.redis_password)
+
+    status, body = send("GET", "/plugins", ro)
+    assert.equal(200, status, body)
+    config = cjson.decode(body).data[1].config
+    assert.equal("<redacted>", config.redis.password)
+    assert.equal("<redacted>", config.redis_password)
+    assert.not_matches(secret, body, nil, true)
   end)
 end)
 

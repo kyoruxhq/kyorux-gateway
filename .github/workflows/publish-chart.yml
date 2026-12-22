@@ -1,0 +1,91 @@
+name: Publish and sign release chart
+
+# Publish from the public repository, whose workflow identity is recorded in
+# the keyless signing certificate. Manual runs must select a release tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish-chart-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'kyoruxhq/kyorux-gateway' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      CHART: ghcr.io/kyoruxhq/charts/kyorux
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate release tag
+        id: version
+        run: |
+          [[ "$GITHUB_REF" == refs/tags/v* ]] || { echo "::error::Select a release tag"; exit 1; }
+          python3 kyorux/dev/release-version.py --check --tag "$GITHUB_REF_NAME"
+          echo "value=$(python3 kyorux/dev/release-version.py)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Helm
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=helm-v3.19.0-linux-amd64.tar.gz
+          curl --fail --silent --show-error --location "https://get.helm.sh/$archive" -o "$archive"
+          echo "a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496  $archive" | sha256sum --check
+          tar -xzf "$archive" linux-amd64/helm
+          echo "$RUNNER_TEMP/linux-amd64" >> "$GITHUB_PATH"
+          echo "HELM_CONFIG_HOME=$RUNNER_TEMP/helm-config" >> "$GITHUB_ENV"
+          echo "HELM_CACHE_HOME=$RUNNER_TEMP/helm-cache" >> "$GITHUB_ENV"
+          echo "HELM_DATA_HOME=$RUNNER_TEMP/helm-data" >> "$GITHUB_ENV"
+
+      - name: Check and package chart
+        run: bash charts/kyorux/ci/check.sh "$RUNNER_TEMP"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Publish chart to GHCR
+        id: push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          printf '%s\n' "$GITHUB_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          package="$RUNNER_TEMP/kyorux-$VERSION.tgz"
+          digest=$(python3 charts/kyorux/ci/check_publication.py "$VERSION" "$package")
+          if [[ -n "$digest" ]]; then
+            echo "Reusing published chart $CHART@$digest"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          result=$(helm push "$package" oci://ghcr.io/kyoruxhq/charts 2>&1) || { printf '%s\n' "$result" >&2; exit 1; }
+          printf '%s\n' "$result"
+          digest=$(sed -n 's/^Digest: //p' <<< "$result")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Missing OCI manifest digest"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/pulled-chart"
+          result=$(helm pull "oci://$CHART" --version "$VERSION" --destination "$RUNNER_TEMP/pulled-chart" 2>&1) || { printf '%s\n' "$result" >&2; exit 1; }
+          printf '%s\n' "$result"
+          [[ "$(sed -n 's/^Digest: //p' <<< "$result")" == "$digest" ]] || { echo "::error::Release tag digest changed"; exit 1; }
+          cmp "$package" "$RUNNER_TEMP/pulled-chart/kyorux-$VERSION.tgz"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Sign and verify chart manifest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          printf '%s\n' "$GITHUB_TOKEN" | cosign login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          cosign sign --yes "$CHART@$DIGEST"
+          cosign verify "$CHART@$DIGEST" \
+            --certificate-identity "https://github.com/kyoruxhq/kyorux-gateway/.github/workflows/publish-chart.yml@$GITHUB_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
+          echo "Signed and verified \`$CHART@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"

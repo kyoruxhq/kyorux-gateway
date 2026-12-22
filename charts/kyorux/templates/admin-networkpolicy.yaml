@@ -1,0 +1,88 @@
+{{- if and .Values.adminNetworkPolicy.enabled .Subcharts.ingress }}
+{{- $gateway := .Subcharts.ingress.Subcharts.gateway }}
+{{- $controller := .Subcharts.ingress.Subcharts.controller }}
+{{- if and $gateway $gateway.Values.deployment.kong.enabled $gateway.Values.admin.enabled }}
+{{- $adminPorts := list }}
+{{- range list $gateway.Values.admin.http $gateway.Values.admin.tls }}
+  {{- if .enabled }}
+    {{- $adminPorts = append $adminPorts (int .containerPort) }}
+  {{- end }}
+{{- end }}
+{{- if $adminPorts }}
+{{- /* A custom Admin listen needs a policy matching its own ports. */ -}}
+{{- range $key, $value := $gateway.Values.env }}
+  {{- if eq (lower $key) "admin_listen" }}
+    {{- fail "adminNetworkPolicy.enabled requires chart-managed admin listeners" }}
+  {{- end }}
+{{- end }}
+{{- range $key, $value := $gateway.Values.customEnv }}
+  {{- if eq (upper $key) "KONG_ADMIN_LISTEN" }}
+    {{- fail "adminNetworkPolicy.enabled requires chart-managed admin listeners" }}
+  {{- end }}
+{{- end }}
+{{- $publicPorts := list }}
+{{- $listeners := list $gateway.Values.proxy $gateway.Values.status $gateway.Values.cluster $gateway.Values.clustertelemetry $gateway.Values.manager }}
+{{- if $gateway.Values.enterprise.enabled }}
+  {{- $listeners = concat $listeners (list $gateway.Values.portal $gateway.Values.portalapi) }}
+{{- end }}
+{{- range $listeners }}
+  {{- if .enabled }}
+    {{- range list .http .tls }}
+      {{- if and . .enabled (not (has (int .containerPort) $adminPorts)) }}
+        {{- $publicPorts = append $publicPorts (dict "port" (int .containerPort) "protocol" "TCP") }}
+      {{- end }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- range $gateway.Values.proxy.stream }}
+  {{- $protocol := default "TCP" .protocol }}
+  {{- if not (and (eq $protocol "TCP") (has (int .containerPort) $adminPorts)) }}
+    {{- $publicPorts = append $publicPorts (dict "port" (int .containerPort) "protocol" $protocol) }}
+  {{- end }}
+{{- end }}
+{{- range $gateway.Values.udpProxy.stream }}
+  {{- $publicPorts = append $publicPorts (dict "port" (int .containerPort) "protocol" "UDP") }}
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "kong.fullname" $gateway }}-admin
+  namespace: {{ include "kong.namespace" $gateway }}
+spec:
+  podSelector:
+    matchLabels: {{ include "kong.selectorLabels" $gateway | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    {{- with $publicPorts }}
+    - ports:
+        {{- range . }}
+        - port: {{ .port }}
+          protocol: {{ .protocol }}
+        {{- end }}
+    {{- end }}
+    {{- if or (and $controller $controller.Values.ingressController.enabled) $.Values.kyui.enabled }}
+    - from:
+        {{- if and $controller $controller.Values.ingressController.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "kong.namespace" $controller | quote }}
+          podSelector:
+            matchLabels: {{ include "kong.selectorLabels" $controller | nindent 14 }}
+        {{- end }}
+        {{- if $.Values.kyui.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Release.Namespace | quote }}
+          podSelector:
+            matchLabels: {{ include "kyorux.kyui.labels" $ | nindent 14 }}
+        {{- end }}
+      ports:
+        {{- range $adminPorts }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+    {{- end }}
+    {{- if not (or $publicPorts (and $controller $controller.Values.ingressController.enabled) $.Values.kyui.enabled) }} []{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

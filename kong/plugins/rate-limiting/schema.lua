@@ -89,6 +89,11 @@ return {
           }, },
           { header_name = typedefs.header_name },
           { path = typedefs.path },
+          -- Kyorux: allow opting out of IP-based limiting on a path mismatch.
+          { path_mismatch = { description = "When `limit_by` is `path`, `fallback` limits by the client IP if the normalized request path differs from `config.path`. With `skip`, both paths are normalized using the router's rules, encoded semicolons are decoded, segment parameters are removed, encoded slashes are decoded, dot segments and repeated slashes are normalized again, and trailing slashes are ignored. Matching is case-sensitive. Equivalent paths share the configured path's quota; other paths are skipped.", type = "string",
+              default = "fallback",
+              one_of = { "fallback", "skip" },
+          }, },
           { policy = policy },
           { fault_tolerant = { description = "A boolean value that determines if the requests should be proxied even if Kong has troubles connecting a third-party data store. If `true`, requests will be proxied anyway, effectively disabling the rate-limiting function until the data store is working again. If `false`, then the clients will see `500` errors.", type = "boolean", required = true, default = true }, },
           { redis = redis_schema.config_schema },

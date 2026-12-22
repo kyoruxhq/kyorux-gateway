@@ -1,0 +1,13 @@
+# Apply after your PostgreSQL gateway values. Keep the budget below timeoutSeconds.
+ingress:
+  gateway:
+    livenessProbe:
+      httpGet: null
+      exec:
+        command: [kong-health]
+    readinessProbe:
+      httpGet:
+        path: /status/ready
+      timeoutSeconds: 5
+    env:
+      kyorux_readiness_pg_timeout: 4000

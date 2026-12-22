@@ -1,5 +1,6 @@
 local strategies = require "kong.plugins.proxy-cache.strategies"
 local typedefs = require "kong.db.schema.typedefs"
+local kyorux_defaults = require "kong.kyorux.defaults"
 
 
 local ngx = ngx
@@ -50,6 +51,15 @@ return {
           }},
           { cache_control = { description = "When enabled, respect the Cache-Control behaviors defined in RFC7234.", type = "boolean",
             default = false,
+            required = true,
+          }},
+          -- Kyorux: conservative caching policy for authenticated and cookie-setting responses.
+          { respect_authorization = { description = "Require an explicit shared-cache directive on responses to requests carrying Authorization or Proxy-Authorization, even when cache_control is disabled.", type = "boolean",
+            default = kyorux_defaults.pick(true, false),
+            required = true,
+          }},
+          { cache_set_cookie = { description = "Allow caching responses with Set-Cookie. Cached responses omit Set-Cookie.", type = "boolean",
+            default = kyorux_defaults.pick(false, true),
             required = true,
           }},
           { ignore_uri_case = {

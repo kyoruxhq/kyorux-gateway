@@ -6,8 +6,6 @@ local ipairs = ipairs
 local assert = assert
 local tonumber = tonumber
 local setmetatable = setmetatable
-local tb_sort = table.sort
-local tb_concat = table.concat
 
 
 local var           = ngx.var
@@ -66,11 +64,6 @@ local FIELDS_FUNCS = {
     return params.uri
   end,
 
-  ["http.host"] =
-  function(params)
-    return params.host
-  end,
-
   -- net.*
 
   ["net.src.ip"] =
@@ -104,6 +97,15 @@ local is_http = ngx.config.subsystem == "http"
 
 
 if is_http then
+  -- Kyorux: use the same host and port for cache lookup and matching.
+  local split_host_port = require("kong.router.transform").split_host_port
+
+  FIELDS_FUNCS["http.host"] =
+  function(params)
+    local host = split_host_port(params.host)
+    return host
+  end
+
   -- tls.*
 
   FIELDS_FUNCS["tls.sni"] =
@@ -128,8 +130,9 @@ if is_http then
 
   FIELDS_FUNCS["net.dst.port"] =
   function(params, ctx)
-    if params.port then
-      return params.port
+    local _, port = split_host_port(params.host)
+    if port then
+      return port
     end
 
     if not params.dst_port then
@@ -147,11 +150,12 @@ else  -- stream
 
   FIELDS_FUNCS["tls.sni"] =
   function(params)
-    if not params.sni then
-      params.sni = server_name() or var.ssl_preread_server_name
+    -- Kyorux: remember absent SNI when protocol calculation has already read it.
+    if params.sni == nil then
+      params.sni = server_name() or var.ssl_preread_server_name or false
     end
 
-    return params.sni
+    return params.sni or nil
   end
 
   -- net.*
@@ -395,21 +399,10 @@ if is_http then
 end -- is_http
 
 
--- the fields returned from atc-router have fixed order and name
--- traversing these fields will always get a decided result (for one router instance)
--- so we need not to add field's name in cache key now
-local function visit_for_cache_key(field, value, str_buf)
-  -- these fields were not in cache key
-  if field == "net.protocol" then
-    return true
-  end
-
-  if type(value) == "table" then
-    tb_sort(value)
-    value = tb_concat(value, ",")
-  end
-
-  str_buf:putf("%s|", value or "")
+-- Kyorux: field positions are fixed per router. Encode types and lengths,
+-- including absent fields and each value in a list, without mutating requests.
+local function visit_for_cache_key(_, value, str_buf)
+  str_buf:encode(value)
 
   return true
 end
@@ -421,6 +414,10 @@ local function visit_for_context(field, value, ctx)
   -- multiple values for a single header/query parameter, like /?foo=bar&foo=baz
   if v_type == "table" then
     for _, v in ipairs(value) do
+      -- Kyorux: repeated query arguments can also contain bare values.
+      if type(v) == "boolean" then
+        v = ""
+      end
       local res, err = ctx:add_value(field, v)
       if not res then
         return nil, err
@@ -498,8 +495,9 @@ function _M:get_cache_key(params, ctx)
 end
 
 
-function _M:fill_atc_context(c, params)
-  local res, err = self:fields_visitor(params, nil,
+-- Kyorux: use the same request context as the cache key.
+function _M:fill_atc_context(c, params, ctx)
+  local res, err = self:fields_visitor(params, ctx,
                                        visit_for_context, c)
 
   if not res then

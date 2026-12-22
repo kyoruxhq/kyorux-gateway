@@ -125,6 +125,8 @@ pg_port = 5432
 pg_database = kong
 pg_schema = NONE
 pg_timeout = 5000
+# Kyorux: optional deadline for the readiness check only
+kyorux_readiness_pg_timeout = 0
 pg_user = kong
 pg_password = NONE
 pg_ssl = off
