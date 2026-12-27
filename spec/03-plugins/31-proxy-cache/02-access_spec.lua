@@ -1048,6 +1048,58 @@ do
       assert.same("Miss", res.headers["X-Cache-Status"])
     end)
 
+    it("varies by header even when the request has more than 100 headers", function()
+      -- Kyorux: get_headers() caps at lua_max_req_headers (default 100); a
+      -- vary_headers field beyond the cap must still partition the cache key.
+      -- Fresh vary values so earlier route-11 tests do not pre-populate the key.
+      local function send(foo)
+        local headers = { host = "route-11.test", foo = foo }
+        for i = 1, 120 do
+          headers["x-fill-" .. i] = "v"
+        end
+        return assert(client:get("/get", { headers = headers }))
+      end
+
+      local res = send("kyorux-trunc-1")
+      assert.res_status(200, res)
+      assert.same("Miss", res.headers["X-Cache-Status"])
+
+      res = send("kyorux-trunc-1")
+      assert.res_status(200, res)
+      assert.same("Hit", res.headers["X-Cache-Status"])
+
+      res = send("kyorux-trunc-2")
+      assert.res_status(200, res)
+      assert.same("Miss", res.headers["X-Cache-Status"])
+    end)
+
+    it("varies by query arg even when the request has more than 100 query args", function()
+      -- Kyorux: get_query() caps at lua_max_uri_args (default 100); a
+      -- vary_query_params field beyond the cap must still partition the cache key.
+      -- foo is the last arg (past the cap) with fresh values so the reread, not a
+      -- leftover route-12 cache entry, is what makes the third request a miss.
+      local function send(foo)
+        local query = {}
+        for i = 1, 120 do
+          query[#query + 1] = "f" .. i .. "=v&"
+        end
+        query[#query + 1] = "foo=" .. foo
+        return assert(client:get("/get?" .. table.concat(query), { headers = { host = "route-12.test" } }))
+      end
+
+      local res = send("kyorux-trunc-1")
+      assert.res_status(200, res)
+      assert.same("Miss", res.headers["X-Cache-Status"])
+
+      res = send("kyorux-trunc-1")
+      assert.res_status(200, res)
+      assert.same("Hit", res.headers["X-Cache-Status"])
+
+      res = send("kyorux-trunc-2")
+      assert.res_status(200, res)
+      assert.same("Miss", res.headers["X-Cache-Status"])
+    end)
+
     describe("handles authenticated routes", function()
       it("by ignoring cache if the request is unauthenticated", function()
         local res = assert(get(client, "route-5.test"))

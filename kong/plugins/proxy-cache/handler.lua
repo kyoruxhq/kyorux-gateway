@@ -276,12 +276,24 @@ function ProxyCacheHandler:access(conf)
     uri = lower(uri)
   end
 
+  -- Kyorux: get_query()/get_headers() cap at lua_max_uri_args/lua_max_req_headers
+  -- (default 100) and flag "truncated". Reread unbounded so a vary_query_params or
+  -- vary_headers field past the cap still partitions the cache key.
+  local query, q_err = kong.request.get_query()
+  if q_err == "truncated" then
+    query = ngx.req.get_uri_args(0)
+  end
+  local headers, h_err = kong.request.get_headers()
+  if h_err == "truncated" then
+    headers = ngx.req.get_headers(0)
+  end
+
   local cache_key, err = cache_key.build_cache_key(consumer and consumer.id,
                                                    route    and route.id,
                                                    kong.request.get_method(),
                                                    uri,
-                                                   kong.request.get_query(),
-                                                   kong.request.get_headers(),
+                                                   query,
+                                                   headers,
                                                    conf, identity, authorization)
   if err then
     kong.log.err(err)

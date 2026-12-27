@@ -5,6 +5,13 @@ Kyorux changes relative to Kong Gateway 3.9.4. Kong's changelog is in
 
 ## Unreleased
 
+## 1.0.3 - 2026-12-27
+
+- `request-transformer`, `proxy-cache` and `bot-detection` now process all
+  request headers and query arguments, including those beyond
+  `lua_max_req_headers` / `lua_max_uri_args` (default 100), instead of a
+  truncated view.
+
 ## 1.0.2 - 2026-12-22
 
 Includes the changes prepared for 1.0.1, which was not published.

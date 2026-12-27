@@ -9,7 +9,7 @@ ingress:
     image:
       repository: ghcr.io/kyoruxhq/kyorux-gateway
       # Keep in sync with appVersion. Kong ingress 0.24.0 uses a literal tag.
-      tag: "1.0.2"
+      tag: "1.0.3"
       effectiveSemver: "3.9.4"
     admin:
       type: ClusterIP

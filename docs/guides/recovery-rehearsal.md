@@ -88,9 +88,9 @@ assumed passes. No initial evidence manifest is supplied by this implementation.
 ## Publication and external prerequisites
 
 Tag runs retain lint and full release specs for the candidate. The release job
-verifies image revision labels and index children, reruns smoke/E2E/scan on both
-exact platform images sequentially, and copies the reviewed index bytes to the
-full version tag without rebuilding. It refuses to replace an existing tag
+verifies image revision labels and index children, reruns smoke/E2E/scan on each
+exact platform image on its native architecture, and copies the reviewed index
+bytes to the full version tag without rebuilding. It refuses to replace an existing tag
 pointing elsewhere. It does not publish `latest` or partial-version aliases.
 A failure after a registry PUT may leave the version tag present: inspect its
 digest and the failure before retrying. Do not automatically delete it.

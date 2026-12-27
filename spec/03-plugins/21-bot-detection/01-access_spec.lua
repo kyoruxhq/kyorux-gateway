@@ -256,6 +256,21 @@ for _, strategy in helpers.each_strategy() do
       assert.response(res).has.status(403)
     end)
 
+    it("blocks denied user-agents even when the request has more than 100 headers", function()
+      -- Kyorux: user-agent must be read past lua_max_req_headers (default 100),
+      -- so a client cannot bury it beyond the cap to evade the deny rules.
+      local headers = { host = "bot2.test", ["user-agent"] = HELLOWORLD }
+      for i = 1, 120 do
+        headers["x-fill-" .. i] = "v"
+      end
+      local res = assert( proxy_client:send {
+        method  = "GET",
+        path    = "/request",
+        headers = headers,
+      })
+      assert.response(res).has.status(403)
+    end)
+
     it("blocks denied user-agents #grpc", function()
       local ok, err = helpers.proxy_client_grpc(){
         service = "hello.HelloService.SayHello",

@@ -32,6 +32,7 @@ when migrating.
 
 | Kyorux OSS | Upstream Kong OSS baseline | Release status |
 | --- | --- | --- |
+| 1.0.3 | 3.9.4 | Patch release. Three plugins process all request headers and query arguments. |
 | 1.0.2 | 3.9.4 | Patch release. It includes the changes prepared for 1.0.1, which was not published. |
 | 1.0.0 | 3.9.4 | First Kyorux OSS release. |
 
