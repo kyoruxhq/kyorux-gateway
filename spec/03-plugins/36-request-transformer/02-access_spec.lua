@@ -740,6 +740,46 @@ describe("Plugin: request-transformer(access) [#" .. strategy .. "]", function()
       local json = assert.request(r).has.jsonbody()
       assert.equals("{\"emptyarray\":[]}", json.data)
     end)
+    it("specified header even when the request has more than 100 headers", function()
+      -- Kyorux: get_headers() caps at lua_max_req_headers (default 100); the
+      -- targeted header must still be removed when it sits beyond the cap.
+      local headers = {
+        host = "test4.test",
+        ["x-to-remove"] = "true",
+        ["x-another-header"] = "true",
+      }
+      for i = 1, 120 do
+        headers["x-fill-" .. i] = "v"
+      end
+      local r = assert(client:send {
+        method = "GET",
+        path = "/request",
+        headers = headers,
+      })
+      assert.response(r).has.status(200)
+      assert.response(r).has.jsonbody()
+      assert.request(r).has.no.header("x-to-remove")
+      assert.request(r).has.header("x-another-header")
+    end)
+    it("specified query arg even when the request has more than 100 query args", function()
+      -- Kyorux: get_query() caps at lua_max_uri_args (default 100); the targeted
+      -- query arg must still be removed when it sits beyond the cap.
+      local query = { q1 = "v1", q2 = "v2" }
+      for i = 1, 120 do
+        query["f" .. i] = "v"
+      end
+      local r = assert(client:send {
+        method = "GET",
+        path = "/request",
+        query = query,
+        headers = { host = "test4.test" },
+      })
+      assert.response(r).has.status(200)
+      assert.response(r).has.jsonbody()
+      assert.request(r).has.no.queryparam("q1")
+      local value = assert.request(r).has.queryparam("q2")
+      assert.equals("v2", value)
+    end)
   end)
 
   describe("rename", function()

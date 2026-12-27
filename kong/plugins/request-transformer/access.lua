@@ -147,6 +147,25 @@ local function append_value(current_value, value)
   end
 end
 
+-- Kyorux: get_headers()/get_query() stop at lua_max_req_headers/lua_max_uri_args
+-- (default 100) and flag "truncated". Reread unbounded in that case so remove,
+-- rename and replace see every field and none slips through to the upstream.
+local function get_headers_full()
+  local headers, err = get_headers()
+  if err == "truncated" then
+    headers = ngx.req.get_headers(0)
+  end
+  return headers
+end
+
+local function get_uri_args_full()
+  local args, err = get_uri_args()
+  if err == "truncated" then
+    args = ngx.req.get_uri_args(0)
+  end
+  return args
+end
+
 local function rename(tbl, old_name, new_name)
   if old_name == new_name then
     return
@@ -161,7 +180,7 @@ local function rename(tbl, old_name, new_name)
 end
 
 local function transform_headers(conf, template_env)
-  local headers = get_headers()
+  local headers = get_headers_full()
   local headers_to_remove = {}
 
   headers.host = nil
@@ -509,10 +528,10 @@ function _M.execute(conf)
     __index = function(self, key)
       local lazy_loaders = {
         headers = function(self)
-          return get_headers() or EMPTY
+          return get_headers_full() or EMPTY
         end,
         query_params = function(self)
-          return get_uri_args() or EMPTY
+          return get_uri_args_full() or EMPTY
         end,
         uri_captures = function(self)
           return (ngx.ctx.router_matches or EMPTY).uri_captures or EMPTY

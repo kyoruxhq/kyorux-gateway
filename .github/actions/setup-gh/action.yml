@@ -1,0 +1,15 @@
+name: GitHub CLI
+description: Install a pinned GitHub CLI on x64 hosts that lack it
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        if command -v gh >/dev/null; then exit 0; fi
+        cd "$RUNNER_TEMP"
+        name=gh_2.108.0_linux_amd64
+        curl --fail --silent --show-error --location --retry 3 \
+          "https://github.com/cli/cli/releases/download/v2.108.0/$name.tar.gz" --output "$name.tar.gz"
+        echo "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e  $name.tar.gz" | sha256sum --check
+        tar -xzf "$name.tar.gz" "$name/bin/gh"
+        echo "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"

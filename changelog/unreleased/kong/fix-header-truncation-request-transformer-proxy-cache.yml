@@ -1,0 +1,7 @@
+message: >
+  **request-transformer**, **proxy-cache** and **bot-detection**: process all
+  request headers and query arguments, including those beyond
+  `lua_max_req_headers` / `lua_max_uri_args` (default 100), instead of a
+  truncated view.
+type: bugfix
+scope: Plugin

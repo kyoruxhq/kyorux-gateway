@@ -27,7 +27,14 @@ local ua_caches = setmetatable({}, { __mode = "k" })
 local UA_CACHE_SIZE = 10 ^ 4
 
 local function get_user_agent()
-  local user_agent = kong.request.get_headers()["user-agent"]
+  -- Kyorux: get_headers() caps at lua_max_req_headers (default 100) and flags
+  -- "truncated". Reread unbounded so a client cannot push user-agent past the
+  -- cap to evade the allow/deny rules. A repeated user-agent stays a table.
+  local headers, err = kong.request.get_headers()
+  if err == "truncated" then
+    headers = ngx.req.get_headers(0)
+  end
+  local user_agent = headers["user-agent"]
   if type(user_agent) == "table" then
     return nil, "Only one User-Agent header allowed"
   end
