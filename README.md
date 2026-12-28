@@ -54,7 +54,7 @@ Both read your Kong Gateway OSS 3.x configuration and share one image name.
 | Custom nginx template | Yes | No |
 | Memory with one worker | About 210 MiB | 30 to 46 MiB |
 
-Not sure? Start with 1.0. See [how both compare with Kong OSS](https://kyorux.com/articles/kong-gateway-oss-vs-kyorux-rust-benchmark/).
+Not sure? Start with 1.0. See the [version guide](https://kyorux.com/docs/getting-started/#choose-a-version) and the comparison with Kong OSS.
 
 ## Why Kyorux
 
