@@ -1,0 +1,35 @@
+OpenSSL 3.5.10: Reject TLS 1.3 early data on a cipher suite mismatch.
+
+https://github.com/openssl/openssl/commit/2579c6d8e41584b71d10c88109d473ba74556562
+Upstream code unchanged, without tests or documentation:
+  git diff -I '^[[:space:]]*/?\*' 2579c6d8e^ 2579c6d8e -- ssl
+
+Remove this file when OPENSSL moves to a release with this fix.
+
+diff --git a/ssl/statem/extensions_srvr.c b/ssl/statem/extensions_srvr.c
+index fc1a0758b..7ce1d6fe4 100644
+--- a/ssl/statem/extensions_srvr.c
++++ b/ssl/statem/extensions_srvr.c
+@@ -707,7 +707,7 @@ static KS_EXTRACTION_RESULT extract_keyshares(SSL_CONNECTION *s, PACKET *key_sha
+         }
+ 
+         if (key_share_pos < previous_key_share_pos)
+-            OSSL_TRACE1(TLS, "key share group id %d is out of RFC 8446 order\n", group_id);
++            OSSL_TRACE1(TLS, "key share group id %d is out of RFC 9846 order\n", group_id);
+ 
+         previous_key_share_pos = key_share_pos;
+ 
+@@ -1544,6 +1544,13 @@ int tls_parse_ctos_psk(SSL_CONNECTION *s, PACKET *pkt, unsigned int context,
+             s->ext.ticket_expected = 1;
+             continue;
+         }
++        /*
++         * Same-hash ciphersuite changes are allowed for TLSv1.3 PSK
++         * resumption, but RFC 9846 Section 4.3.10 requires the selected
++         * ciphersuite to match the selected PSK before accepting early data.
++         */
++        if (sess->cipher->id != s->s3.tmp.new_cipher->id)
++            s->ext.early_data_ok = 0;
+         break;
+     }
+ 

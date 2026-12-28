@@ -17,4 +17,7 @@ def libexpat_repositories():
         sha256 = KONG_VAR["LIBEXPAT_SHA256"],
         strip_prefix = "expat-" + version,
         build_file = "//build/libexpat:BUILD.libexpat.bazel",
+        # Kyorux: security fixes that upstream merged after 2.11.0.
+        patches = ["//build/libexpat:patches/libexpat-2.11.0_01-security-fixes.patch"],
+        patch_args = ["-p1"],
     )

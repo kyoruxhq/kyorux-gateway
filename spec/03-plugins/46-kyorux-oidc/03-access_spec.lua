@@ -166,6 +166,21 @@ for _, strategy in helpers.all_strategies() do
       bp.plugins:insert { name = "acl", route = { id = chain_route.id },
                           config = { allow = { "admins" } } }
 
+      -- a later plugin compares the credential, then replaces it with a copy
+      local credential_route = route_with("credential.test", base_conf())
+      bp.plugins:insert { name = "post-function", route = { id = credential_route.id },
+                          config = { access = { [[
+                            local function same()
+                              return tostring(rawequal(kong.ctx.shared.kyorux_oidc.credential,
+                                                       kong.client.get_credential()))
+                            end
+                            local before = same()
+                            local copy = {}
+                            for k, v in pairs(kong.client.get_credential()) do copy[k] = v end
+                            kong.client.authenticate(nil, copy)
+                            kong.service.request.set_header("X-Same-Credential", before .. "," .. same())
+                          ]] } } }
+
       -- the plugin owns Authorization upstream
       local fwd = {
         auth_methods = { "bearer", "session" },
@@ -273,6 +288,11 @@ for _, strategy in helpers.all_strategies() do
         assert.is_nil(h["x-groups"])
         assert.is_nil(h["x-consumer-groups"])
         assert.is_nil(h["x-authenticated-groups"])
+      end)
+
+      it("shares its credential so that other plugins can tell a replaced one", function()
+        local res = get("credential.test", tokens.sign(rsa, tokens.claims(ISS)))
+        assert.equal("true,false", upstream_headers(res)["x-same-credential"])
       end)
 
       it("clears every spelling of claim headers before mapping claims", function()

@@ -163,7 +163,11 @@ config:
   proxy sets itself (`X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`, `X-Forwarded-Path`, `X-Forwarded-Prefix`, `X-Real-IP`, `Via`, `Connection`, `Upgrade`, `TE`, `Keep-Alive`, `Expect`, `Content-Length`, `Transfer-Encoding`, `X-Kong-Request-Id`, `Host`, `Proxy`, `Proxy-Connection`), the consumer
   identity headers, `Authorization` (except
   for `forward_access_token`) and `Cookie` cannot be destinations.
-- Other plugins can read `kong.ctx.shared.kyorux_oidc.claims`.
+- Other plugins can read `kong.ctx.shared.kyorux_oidc.claims`. An
+  authentication plugin that runs later can replace the credential. Before you
+  use the claims or `kong.ctx.shared.authenticated_groups`, check that
+  `kong.ctx.shared.kyorux_oidc.credential` is the same table as
+  `kong.client.get_credential()`.
 
 ### DB-less: machine-to-machine scopes per route
 

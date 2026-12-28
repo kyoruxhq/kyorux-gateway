@@ -2,8 +2,8 @@ apiVersion: v2
 name: kyorux
 description: Kyorux API Gateway with Kong Ingress Controller and optional KyUI
 type: application
-version: 1.0.3
-appVersion: "1.0.3"
+version: 1.0.4
+appVersion: "1.0.4"
 kubeVersion: ">=1.27.0-0"
 home: https://kyorux.com
 sources:

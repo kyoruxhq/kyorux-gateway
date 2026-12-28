@@ -5,6 +5,22 @@ Kyorux changes relative to Kong Gateway 3.9.4. Kong's changelog is in
 
 ## Unreleased
 
+## 1.0.4 - 2026-12-28
+
+- **Security:** backport fixes to bundled OpenSSL 3.5.10 for excessive CPU use
+  during certificate verification (CVE-2026-120664), URI name constraints,
+  TLS 1.3 session resumption and DTLS memory use (CVE-2026-95690).
+  Kyorux does not use DTLS.
+- **Security:** backport to the bundled libexpat 2.11.0 the fixes that upstream
+  merged after that release: CVE-2026-154165 (out-of-bounds write),
+  CVE-2026-137992 and CVE-2026-141595 (excessive CPU use), CVE-2026-141596,
+  CVE-2026-139881 and CVE-2026-137951. No libexpat release has them yet.
+  Kyorux and its bundled plugins only read XML from AWS STS. Custom Lua plugins
+  that parse XML from clients with `lxp` were exposed to the two CPU issues.
+- `kyorux-oidc` shares its credential in `kong.ctx.shared.kyorux_oidc.credential`,
+  so that other plugins can check that the claims and groups belong to the
+  credential of the request.
+
 ## 1.0.3 - 2026-12-27
 
 - `request-transformer`, `proxy-cache` and `bot-detection` now process all

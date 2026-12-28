@@ -167,6 +167,9 @@ function _M.apply(conf, claims, scopes, method)
     claims = claims,
     scopes = scopes,
     method = method,
+    -- lets other plugins check that the claims and groups belong to the
+    -- credential of the request, which a later plugin can replace
+    credential = credential,
   }
 
   return true
