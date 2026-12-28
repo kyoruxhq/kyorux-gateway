@@ -39,6 +39,23 @@
 
 ---
 
+## Which Kyorux do I need?
+
+Both read your Kong Gateway OSS 3.x configuration and share one image name.
+**The tag selects the engine.**
+
+| | Kyorux 1.0 | Kyorux 2.0 beta |
+| --- | --- | --- |
+| Use it for | **Production** | Staging and tests |
+| Engine | Lua on nginx, like Kong OSS | Rust on Pingora |
+| Image | `ghcr.io/kyoruxhq/kyorux-gateway:1.0.3` | `ghcr.io/kyoruxhq/kyorux-gateway:2.0.0-beta.5` |
+| Source | This repository | [kyoruxhq/kyorux](https://github.com/kyoruxhq/kyorux) |
+| Your Lua plugins | Yes | Through a Lua sidecar, or ported |
+| Custom nginx template | Yes | No |
+| Memory with one worker | About 210 MiB | 30 to 46 MiB |
+
+Not sure? Start with 1.0. See [how both compare with Kong OSS](https://kyorux.com/articles/kong-gateway-oss-vs-kyorux-rust-benchmark/).
+
 ## Why Kyorux
 
 Kyorux is an API gateway that runs your Kong Gateway OSS 3.x configuration. It
