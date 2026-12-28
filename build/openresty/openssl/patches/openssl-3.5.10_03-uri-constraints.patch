@@ -1,0 +1,23 @@
+OpenSSL 3.5.10: Reject embedded NULs in URI subjectAltNames under name constraints.
+
+https://github.com/openssl/openssl/commit/9f07e4ea4b407403016eb76d6daff6ee3b8b8e2a
+Upstream code unchanged, without tests or documentation:
+  git diff 9f07e4ea4^ 9f07e4ea4 -- crypto
+
+Remove this file when OPENSSL moves to a release with this fix.
+
+diff --git a/crypto/x509/v3_ncons.c b/crypto/x509/v3_ncons.c
+index a0b97bb70..966645f58 100644
+--- a/crypto/x509/v3_ncons.c
++++ b/crypto/x509/v3_ncons.c
+@@ -783,6 +783,10 @@ static int nc_uri(ASN1_IA5STRING *uri, ASN1_IA5STRING *base)
+     int hostlen;
+     int ret;
+ 
++    /* OSSL_parse_url() takes a C string: reject embedded NULs. */
++    if (uri->length > 0 && memchr(uri->data, 0, uri->length) != NULL)
++        return X509_V_ERR_UNSUPPORTED_NAME_SYNTAX;
++
+     if ((uri_copy = OPENSSL_strndup((const char *)uri->data, uri->length)) == NULL)
+         return X509_V_ERR_UNSPECIFIED;
+ 

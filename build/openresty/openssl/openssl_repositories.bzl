@@ -15,4 +15,15 @@ def openssl_repositories():
         urls = [
             "https://github.com/openssl/openssl/releases/download/openssl-" + version + "/openssl-" + version + ".tar.gz",
         ],
+        # Kyorux: security fixes merged upstream after 3.5.10.
+        patches = [
+            "//build/openresty/openssl:patches/openssl-3.5.10_01-rfc3779.patch",
+            "//build/openresty/openssl:patches/openssl-3.5.10_02-dtls.patch",
+            "//build/openresty/openssl:patches/openssl-3.5.10_03-uri-constraints.patch",
+            "//build/openresty/openssl:patches/openssl-3.5.10_04-psk-limit.patch",
+            "//build/openresty/openssl:patches/openssl-3.5.10_05-early-data-cipher.patch",
+            "//build/openresty/openssl:patches/openssl-3.5.10_06-ticket-alpn.patch",
+            "//build/openresty/openssl:patches/openssl-3.5.10_07-ticket-age.patch",
+        ],
+        patch_args = ["-p1"],
     )

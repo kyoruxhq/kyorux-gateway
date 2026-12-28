@@ -1,0 +1,1332 @@
+libexpat 2.11.0: security fixes merged after the release.
+
+lib/ of https://github.com/libexpat/libexpat at commit
+d2fde09e5503f8ff70750f92f37292be2748b15c (2026-12-16), unchanged:
+  git diff R_2_11_0 d2fde09e -- expat/lib
+
+CVE-2026-154165  out-of-bounds write in doProlog
+CVE-2026-137992  quadratic time with repeated attribute declarations
+CVE-2026-141595  quadratic time with many attributes without a default
+CVE-2026-141596  NULL dereference after suspension in a CDATA section
+CVE-2026-139881  predictable hash salt after a short read of /dev/urandom
+CVE-2026-137951  out-of-bounds read, only with XML_GE=0 and XML_UNICODE
+
+Remove this file when LIBEXPAT moves to a release with these fixes.
+
+diff --git a/lib/entities.h b/lib/entities.h
+index 51e3ed5c..00edce39 100644
+--- a/lib/entities.h
++++ b/lib/entities.h
+@@ -54,6 +54,7 @@ typedef struct {
+   /* An entity can be open while being already completely processed (!hasMore).
+     The reason is the delayed closing of entities until their inner
+     entities are processed and closed */
++  bool insideCdata;
+   bool is_param;
+   bool is_internal; /* true if declared in internal subset outside PE */
+ #  if XML_GE == 1
+diff --git a/lib/expat.h b/lib/expat.h
+index 4a7260d3..bc309144 100644
+--- a/lib/expat.h
++++ b/lib/expat.h
+@@ -139,6 +139,10 @@ enum XML_Error {
+   XML_ERROR_AMPLIFICATION_LIMIT_BREACH,
+   /* Added in 2.6.4. */
+   XML_ERROR_NOT_STARTED,
++  /* Added in 2.12.0. */
++  XML_ERROR_NOT_SAFE_TO_START,
++  /* When adding new codes here, please keep
++   * test `test_misc_error_string_known_codes` in sync. */
+ };
+ 
+ /* Added in 2.9.0. */
+@@ -233,13 +237,14 @@ typedef void(XMLCALL *XML_AttlistDeclHandler)(
+ XMLPARSEAPI(void)
+ XML_SetAttlistDeclHandler(XML_Parser parser, XML_AttlistDeclHandler attdecl);
+ 
+-/* The XML declaration handler is called for *both* XML declarations
+-   and text declarations. The way to distinguish is that the version
+-   parameter will be NULL for text declarations. The encoding
+-   parameter may be NULL for XML declarations. The standalone
+-   parameter will be -1, 0, or 1 indicating respectively that there
+-   was no standalone parameter in the declaration, that it was given
+-   as no, or that it was given as yes.
++/* The XML declaration handler is called for both XML declarations and
++   text declarations in external entities. The version parameter is NULL
++   when a text declaration omits the version. To distinguish the two
++   kinds of declaration, use parser-specific user data to identify
++   external entity parsers.
++   The encoding parameter may be NULL for XML declarations. The standalone
++   parameter is -1 if omitted, 0 for no, or 1 for yes. It is always -1 for
++   text declarations.
+ */
+ typedef void(XMLCALL *XML_XmlDeclHandler)(void *userData,
+                                           const XML_Char *version,
+@@ -257,6 +262,8 @@ typedef struct {
+ 
+ /* Constructs a new parser; encoding is the encoding specified by the
+    external protocol or NULL if there is none specified.
++   A UTF-8 or UTF-16 byte order mark or an initial UTF-16 byte pattern
++   in the document can take precedence over a specified built-in encoding.
+ */
+ XMLPARSEAPI(XML_Parser)
+ XML_ParserCreate(const XML_Char *encoding);
+diff --git a/lib/expat_external.h b/lib/expat_external.h
+index 66be69ce..735f7673 100644
+--- a/lib/expat_external.h
++++ b/lib/expat_external.h
+@@ -139,6 +139,10 @@
+ 
+ #  define XMLPARSEAPI(type) XMLIMPORT type XMLCALL
+ 
++#  if defined(XML_UNICODE_WCHAR_T)
++#    include <stddef.h> // for wchar_t
++#  endif
++
+ #  ifdef __cplusplus
+ extern "C" {
+ #  endif
+diff --git a/lib/hash_table.h b/lib/hash_table.h
+index f290aad1..31385b73 100644
+--- a/lib/hash_table.h
++++ b/lib/hash_table.h
+@@ -41,9 +41,7 @@
+ 
+ typedef const XML_Char *KEY;
+ 
+-typedef struct {
+-  KEY name;
+-} NAMED;
++typedef void NAMED;
+ 
+ typedef struct {
+   NAMED **v;
+diff --git a/lib/internal.h b/lib/internal.h
+index 7ab186c0..0682e72e 100644
+--- a/lib/internal.h
++++ b/lib/internal.h
+@@ -133,8 +133,7 @@ typedef unsigned long long XmlBigCount;
+ typedef long expat_ssize_t;
+ #  define EXPAT_SSIZE_MAX LONG_MAX
+ 
+-void _INTERNAL_trim_to_complete_utf8_characters(const char *from,
+-                                                const char **fromLimRef);
++void trimToCompleteUtf8Characters(const char *from, const char **fromLimRef);
+ 
+ #  if defined(XML_GE) && XML_GE == 1
+ unsigned long long testingAccountingGetCountBytesDirect(XML_Parser parser);
+diff --git a/lib/random_dev_urandom.c b/lib/random_dev_urandom.c
+index 9353fbbd..4c961463 100644
+--- a/lib/random_dev_urandom.c
++++ b/lib/random_dev_urandom.c
+@@ -46,7 +46,7 @@
+ /* Extract entropy from /dev/urandom */
+ bool
+ writeRandomBytes_dev_urandom(void *target, size_t count) {
+-  int success = false; /* full count bytes written? */
++  bool success = false; /* full count bytes written? */
+   size_t bytesWrittenTotal = 0;
+ 
+   const int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+@@ -54,20 +54,21 @@ writeRandomBytes_dev_urandom(void *target, size_t count) {
+     return false;
+   }
+ 
++  ssize_t bytesWrittenMore;
+   do {
+     void *const currentTarget = (char *)target + bytesWrittenTotal;
+     const size_t bytesToWrite = count - bytesWrittenTotal;
+ 
+     errno = 0;
+ 
+-    const ssize_t bytesWrittenMore = read(fd, currentTarget, bytesToWrite);
++    bytesWrittenMore = read(fd, currentTarget, bytesToWrite);
+ 
+     if (bytesWrittenMore > 0) {
+       bytesWrittenTotal += bytesWrittenMore;
+       if (bytesWrittenTotal >= count)
+         success = true;
+     }
+-  } while (! success && (errno == EINTR));
++  } while (! success && (bytesWrittenMore > 0 || errno == EINTR));
+ 
+   close(fd);
+   return success;
+diff --git a/lib/xmlparse.c b/lib/xmlparse.c
+index c252bce8..d8ac3843 100644
+--- a/lib/xmlparse.c
++++ b/lib/xmlparse.c
+@@ -357,8 +357,7 @@ typedef struct {
+ // This structure allows mapping attribute names to instances of
+ // `DEFAULT_ATTRIBUTE`.
+ typedef struct {
+-  // Member `name` goes first to make this structure compatible with structure
+-  // `NAMED` (further up), which is needed to support use of structure
++  // Member `name` goes first to allow use of structure
+   // `NAME_AND_DEFAULT_ATTRIBUTE` in a hash table as implemented by function
+   // `lookup` (further down).
+   const XML_Char *name;
+@@ -383,6 +382,11 @@ typedef struct {
+   size_t nDefaultAtts;
+   size_t allocDefaultAtts;
+   DEFAULT_ATTRIBUTE *defaultAtts;
++  // Indices into `defaultAtts` of entries that carry a value, so that
++  // storeAtts can skip valueless declarations (e.g. #IMPLIED).
++  // Capacity is `allocDefaultAtts`, same as for `defaultAtts`.
++  size_t nValueDefaultIndex;
++  size_t *valueDefaultIndex;
+   HASH_TABLE defaultAttForName;
+ } ELEMENT_TYPE;
+ 
+@@ -615,6 +619,8 @@ static XML_Parser parserCreate(const XML_Char *encodingName,
+ static void parserInit(XML_Parser parser, const XML_Char *encodingName,
+                        bool isReset);
+ 
++static void parserFree(XML_Parser parser, bool unregisterFromParent);
++
+ static void *internalGetBuffer64(XML_Parser parser, size_t len);
+ 
+ #if XML_GE == 1
+@@ -719,6 +725,14 @@ const
+ unsigned int g_bytesScanned = 0; // used for testing only
+ #endif
+ 
++typedef struct parser_plus_links ParserPlusLinks;
++
++struct parser_plus_links {
++  XML_Parser parser;
++  struct parser_plus_links *prev;
++  struct parser_plus_links *next;
++};
++
+ struct XML_ParserStruct {
+   /* The first member must be m_userData so that the XML_GetUserData
+      macro works. */
+@@ -825,6 +839,8 @@ struct XML_ParserStruct {
+   size_t m_groupSize;
+   XML_Char m_namespaceSeparator;
+   XML_Parser m_parentParser;
++  ParserPlusLinks *m_registrationWithParent;
++  ParserPlusLinks *m_subParsers;
+   XML_ParsingStatus m_parsingStatus;
+ #ifdef XML_DTD
+   XML_Bool m_isParamEntity;
+@@ -1309,6 +1325,54 @@ startParsing(XML_Parser parser) {
+   return XML_TRUE;
+ }
+ 
++static bool
++registerSubParserTo(XML_Parser parentParser, XML_Parser subParser) {
++  assert(parentParser != NULL);
++  assert(subParser != NULL);
++  assert(subParser->m_parentParser == parentParser);
++  assert(subParser->m_registrationWithParent == NULL);
++
++  // Insert a new single-linked list element at the front
++  ParserPlusLinks *const parserPlusLinks
++      = MALLOC(parentParser, sizeof(ParserPlusLinks));
++  if (! parserPlusLinks)
++    return false;
++  parserPlusLinks->parser = subParser;
++  parserPlusLinks->prev = NULL;                       // i.e. new HEAD
++  parserPlusLinks->next = parentParser->m_subParsers; // NULL is okay
++  if (parentParser->m_subParsers)
++    parentParser->m_subParsers->prev = parserPlusLinks;
++  parentParser->m_subParsers = parserPlusLinks;
++
++  // Cache location into the list to turn deletion effort from O(n) into O(1)
++  subParser->m_registrationWithParent = parserPlusLinks;
++
++  return true;
++}
++
++static void
++unregisterSubParserFrom(XML_Parser parentParser, XML_Parser subParser) {
++  assert(parentParser != NULL);
++  assert(subParser != NULL);
++  assert(subParser->m_parentParser == parentParser);
++  assert(parentParser->m_subParsers != NULL);
++  assert(subParser->m_registrationWithParent != NULL);
++
++  ParserPlusLinks *const registration = subParser->m_registrationWithParent;
++
++  if (registration->next)
++    registration->next->prev = registration->prev; // NULL is okay
++
++  if (registration->prev)
++    registration->prev->next = registration->next; // NULL is okay
++  else {
++    parentParser->m_subParsers = registration->next; // NULL is okay
++  }
++
++  FREE(parentParser, subParser->m_registrationWithParent);
++  subParser->m_registrationWithParent = NULL;
++}
++
+ XML_Parser XMLCALL
+ XML_ParserCreate_MM(const XML_Char *encodingName,
+                     const XML_Memory_Handling_Suite *memsuite,
+@@ -1378,6 +1442,10 @@ parserCreate(const XML_Char *encodingName,
+   if (! parser)
+     return parser;
+ 
++  parser->m_parentParser = parentParser;
++  parser->m_registrationWithParent = NULL;
++  parser->m_subParsers = NULL;
++
+ #if XML_GE == 1
+   // Initialize .m_alloc_tracker
+   memset(&parser->m_alloc_tracker, 0, sizeof(MALLOC_TRACKER));
+@@ -1390,10 +1458,7 @@ parserCreate(const XML_Char *encodingName,
+ 
+     // NOTE: This initialization needs to come this early because these fields
+     //       are read by allocation tracking code
+-    parser->m_parentParser = NULL;
+     parser->m_accounting.countBytesDirect = 0;
+-  } else {
+-    parser->m_parentParser = parentParser;
+   }
+ 
+   // Record XML_ParserStruct allocation we did a few lines up before
+@@ -1414,8 +1479,6 @@ parserCreate(const XML_Char *encodingName,
+                     rootParser->m_alloc_tracker.bytesAllocated,
+                     rootParser->m_alloc_tracker.peakBytesAllocated, __LINE__);
+   }
+-#else
+-  parser->m_parentParser = NULL;
+ #endif // XML_GE == 1
+ 
+   parser->m_buffer = NULL;
+@@ -1469,9 +1532,15 @@ parserCreate(const XML_Char *encodingName,
+ 
+   poolInit(&parser->m_tempPool, parser);
+   poolInit(&parser->m_temp2Pool, parser);
++
+   parserInit(parser, encodingName, /*isReset=*/false);
++  const bool parserInitFailed
++      = (encodingName && ! parser->m_protocolEncodingName);
+ 
+-  if (encodingName && ! parser->m_protocolEncodingName) {
++  const bool registrationFailed
++      = (parentParser && ! registerSubParserTo(parentParser, parser));
++
++  if (parserInitFailed || registrationFailed) {
+     if (dtd) {
+       // We need to stop the upcoming call to XML_ParserFree from happily
+       // destroying parser->m_dtd because the DTD is shared with the parent
+@@ -1480,7 +1549,7 @@ parserCreate(const XML_Char *encodingName,
+       // XML_TRUE only later in XML_ExternalEntityParserCreate (or not at all).
+       parser->m_dtd = NULL;
+     }
+-    XML_ParserFree(parser);
++    parserFree(parser, /*unregisterFromParent=*/! registrationFailed);
+     return NULL;
+   }
+ 
+@@ -1533,7 +1602,11 @@ parserInit(XML_Parser parser, const XML_Char *encodingName, bool isReset) {
+   parser->m_parseEndByteIndex = 0;
+   parser->m_parseEndPtr = NULL;
+   parser->m_partialTokenBytesBefore = 0;
++#if defined(XML_TESTING)
+   parser->m_reparseDeferralEnabled = g_reparseDeferralEnabledDefault;
++#else
++  parser->m_reparseDeferralEnabled = XML_TRUE;
++#endif
+   parser->m_lastBufferRequestSize = 0;
+   parser->m_declElementType = NULL;
+   parser->m_declAttributeId = NULL;
+@@ -1626,7 +1699,8 @@ XML_Bool XMLCALL
+ XML_ParserReset(XML_Parser parser, const XML_Char *encodingName) {
+   TAG *tStk;
+ 
+-  if ((parser == NULL) || isCalledFromInsideHandler(parser))
++  if ((parser == NULL) || isCalledFromInsideHandler(parser)
++      || parser->m_subParsers)
+     return XML_FALSE;
+ 
+   if (parser->m_parentParser)
+@@ -1859,7 +1933,8 @@ XML_ExternalEntityParserCreate(XML_Parser oldParser, const XML_Char *context,
+   parser->m_hash_secret_salt_128 = oldhash_secret_salt_128;
+   parser->m_hash_secret_salt_set = oldhash_secret_salt_set;
+   parser->m_reparseDeferralEnabled = oldReparseDeferralEnabled;
+-  parser->m_parentParser = oldParser;
++  // NOTE: `m_parentParser`, `m_registrationWithParent` and `m_subParsers`
++  //        are initialized by the call to `parserCreate` above.
+ #ifdef XML_DTD
+   parser->m_paramEntityParsing = oldParamEntityParsing;
+   parser->m_prologState.inEntityValue = oldInEntityValue;
+@@ -1902,9 +1977,19 @@ destroyBindings(BINDING *bindings, XML_Parser parser) {
+ 
+ void XMLCALL
+ XML_ParserFree(XML_Parser parser) {
++  parserFree(parser, /*unregister=*/true);
++}
++
++static void
++parserFree(XML_Parser parser, bool unregisterFromParent) {
+   TAG *tagList;
+-  if ((parser == NULL) || isCalledFromInsideHandler(parser))
++  if (parser == NULL)
++    return;
++  if (isCalledFromInsideHandler(parser) || parser->m_subParsers)
++    // Prevent a crash at the cost of leaking memory (by not freeing the
++    // parser). The public API has no error channel for this case.
+     return;
++
+   // The application-defined release callback may access the parser, so it
+   // must run before any parser state is freed.
+   if (parser->m_unknownEncodingRelease)
+@@ -1977,6 +2062,12 @@ XML_ParserFree(XML_Parser parser) {
+   FREE(parser, parser->m_dataBuf);
+   FREE(parser, parser->m_nsAtts);
+   FREE(parser, parser->m_unknownEncodingMem);
++
++  // Unregister from the parent
++  if (parser->m_parentParser && unregisterFromParent) {
++    unregisterSubParserFrom(parser->m_parentParser, parser);
++  }
++
+   FREE(parser, parser);
+ }
+ 
+@@ -2288,14 +2379,16 @@ xmlSetHashSalt(XML_Parser parser, unsigned long hash_salt) {
+   assert(! rootParser->m_parentParser);
+ 
+   /* block after XML_Parse()/XML_ParseBuffer() has been called */
+-  if (parserBusy(rootParser))
++  if (rootParser->m_parsingStatus.parsing != XML_INITIALIZED)
+     return 0;
+ 
+-  rootParser->m_hash_secret_salt_128.k[0] = 0;
+-  rootParser->m_hash_secret_salt_128.k[1] = hash_salt;
++  const bool usableSalt = (hash_salt != 0); // to remain backwards compatible
++
++  rootParser->m_hash_secret_salt_set = (usableSalt ? XML_TRUE : XML_FALSE);
+ 
+-  if (hash_salt != 0) { // to remain backwards compatible
+-    rootParser->m_hash_secret_salt_set = XML_TRUE;
++  if (usableSalt) {
++    rootParser->m_hash_secret_salt_128.k[0] = 0;
++    rootParser->m_hash_secret_salt_128.k[1] = hash_salt;
+ 
+     if (sizeof(unsigned long) == 4)
+       ENTROPY_DEBUG("explicit(4)", rootParser->m_hash_secret_salt_128);
+@@ -2324,7 +2417,7 @@ XML_SetHashSalt16Bytes(XML_Parser parser, const uint8_t entropy[16]) {
+   assert(! rootParser->m_parentParser);
+ 
+   /* block after XML_Parse()/XML_ParseBuffer() has been called */
+-  if (parserBusy(rootParser))
++  if (rootParser->m_parsingStatus.parsing != XML_INITIALIZED)
+     return XML_FALSE;
+ 
+   sip_tokey(&(rootParser->m_hash_secret_salt_128), entropy);
+@@ -2336,6 +2429,89 @@ XML_SetHashSalt16Bytes(XML_Parser parser, const uint8_t entropy[16]) {
+   return XML_TRUE;
+ }
+ 
++// For a given parser `givenParser`, try to find whether there are any parsers
++// that are "in the same family", share the parent directly or indirectly, share
++// the DTD, and are in the middle of parsing. We're asking this question to be
++// sure that we can start parsing on `givenParser` without risk of breaking the
++// shared DTD.
++// The function leans towards `true` for its return value, meaning that it only
++// returns `false` if it is sure that it saw everything that it needed to see.
++// Even in an out-of-memory situation, `true` is returned.
++static bool
++isAnyParserSharingTheDtdBusy(XML_Parser givenParser) {
++  assert(givenParser != NULL);
++
++  // Is this parser worthy of a closer look?
++  if (givenParser->m_dtd == NULL || givenParser->m_parentParser == NULL
++      || (givenParser->m_registrationWithParent->prev == NULL
++          && givenParser->m_registrationWithParent->next == NULL))
++    return false;
++
++  // Create a queue and initialize it
++  ParserPlusLinks *const initTask
++      = MALLOC(givenParser, sizeof(ParserPlusLinks));
++  if (! initTask)
++    return true;
++  initTask->parser = givenParser->m_parentParser;
++  initTask->prev = NULL;
++  initTask->next = NULL;
++  ParserPlusLinks *queueHead = initTask;
++  ParserPlusLinks *queueTail = initTask;
++
++  // Use the queue to do a breadth-first search (over a tree)
++  bool result = true;
++  while (queueHead) {
++    // Drop item off the queue
++    ParserPlusLinks *const task = queueHead;
++    const XML_Parser currentParser = task->parser;
++    if (queueHead->next)
++      queueHead->next->prev = NULL;
++    queueHead = queueHead->next;
++    if (! queueHead)
++      queueTail = NULL;
++    FREE(givenParser, task);
++
++    // Inspect this parser for being active and sharing a DTD
++    if (currentParser != givenParser
++        && currentParser != givenParser->m_parentParser
++        && (uintptr_t)currentParser->m_dtd == (uintptr_t)givenParser->m_dtd
++        && parserBusy(currentParser)) {
++      // An active parser was found, we can save looking for more
++      goto clean_queue;
++    }
++
++    // Push subparsers onto the queue
++    for (ParserPlusLinks *walker = currentParser->m_subParsers; walker;
++         walker = walker->next) {
++      ParserPlusLinks *const newTask
++          = MALLOC(givenParser, sizeof(ParserPlusLinks));
++      if (! newTask)
++        goto clean_queue;
++      if (! queueHead)
++        queueHead = newTask;
++      newTask->parser = walker->parser;
++      newTask->prev = queueTail;
++      newTask->next = NULL;
++      if (queueTail)
++        queueTail->next = newTask;
++      queueTail = newTask;
++    }
++  }
++
++  // We proceseds the whole queue without finding any active shared-DTD parsers
++  result = false;
++
++clean_queue:
++  // Wind down the queue
++  for (ParserPlusLinks *walker = queueHead; walker;) {
++    ParserPlusLinks *nextBackup = walker->next;
++    FREE(givenParser, walker);
++    walker = nextBackup;
++  }
++
++  return result;
++}
++
+ static bool
+ isInsideEntity(XML_Parser parser) {
+   return parser->m_openInternalEntities || parser->m_openAttributeEntities
+@@ -2371,6 +2547,10 @@ XML_Parse64(XML_Parser parser, const char *s, size_t len, XML_Bool isFinal) {
+     parser->m_errorCode = XML_ERROR_FINISHED;
+     return XML_STATUS_ERROR;
+   case XML_INITIALIZED:
++    if (isAnyParserSharingTheDtdBusy(parser)) {
++      parser->m_errorCode = XML_ERROR_NOT_SAFE_TO_START;
++      return XML_STATUS_ERROR;
++    }
+     if (parser->m_parentParser == NULL && ! startParsing(parser)) {
+       parser->m_errorCode = XML_ERROR_NO_MEMORY;
+       return XML_STATUS_ERROR;
+@@ -2637,6 +2817,11 @@ XML_ParseBuffer64(XML_Parser parser, size_t len, XML_Bool isFinal) {
+       return XML_STATUS_ERROR;
+     }
+ 
++    if (isAnyParserSharingTheDtdBusy(parser)) {
++      parser->m_errorCode = XML_ERROR_NOT_SAFE_TO_START;
++      return XML_STATUS_ERROR;
++    }
++
+     if (parser->m_parentParser == NULL && ! startParsing(parser)) {
+       parser->m_errorCode = XML_ERROR_NO_MEMORY;
+       return XML_STATUS_ERROR;
+@@ -3234,6 +3419,9 @@ XML_ErrorString(enum XML_Error code) {
+   /* Added in 2.6.4. */
+   case XML_ERROR_NOT_STARTED:
+     return XML_L("parser not started");
++  /* Added in 2.12.0. */
++  case XML_ERROR_NOT_SAFE_TO_START:
++    return XML_L("parser not safe to start");
+   }
+   return NULL;
+ }
+@@ -3760,6 +3948,8 @@ externalEntityInitProcessor3(XML_Parser parser, const char *start,
+     switch (parser->m_parsingStatus.parsing) {
+     case XML_SUSPENDED:
+       *endPtr = next;
++      parser->m_processor = externalEntityContentProcessor;
++      parser->m_tagLevel = 1;
+       return XML_ERROR_NONE;
+     case XML_FINISHED:
+       return XML_ERROR_ABORTED;
+@@ -3804,6 +3994,37 @@ externalEntityContentProcessor(XML_Parser parser, const char *start,
+   return result;
+ }
+ 
++static enum XML_Status
++callExternalEntityRefHandler(XML_Parser parser, const XML_Char *context,
++                             ENTITY *entity) {
++  assert(parser != NULL);
++  // NOTE: `context` is non-NULL in case of an external entity
++  assert(entity != NULL);
++  assert(parser->m_externalEntityRefHandler != NULL);
++
++  const bool inElDeclBackup = parser->m_dtd->in_eldecl;
++  const size_t scaffLevelBackup = parser->m_dtd->scaffLevel;
++
++  beforeHandler(parser);
++  const int status = parser->m_externalEntityRefHandler(
++      parser->m_externalEntityRefHandlerArg, context, entity->base,
++      entity->systemId, entity->publicId);
++  afterHandler(parser);
++
++  if (context == NULL) { // i.e. the DTD is shared across parsers
++    // Did the subparser break shared DTD state?
++    if (parser->m_dtd->in_eldecl != inElDeclBackup
++        || parser->m_dtd->scaffLevel != scaffLevelBackup) {
++      // Restore previous state
++      parser->m_dtd->in_eldecl = inElDeclBackup;
++      parser->m_dtd->scaffLevel = scaffLevelBackup;
++      return XML_STATUS_ERROR;
++    }
++  }
++
++  return status;
++}
++
+ static enum XML_Error
+ doContent(XML_Parser parser, int startTagLevel, const ENCODING *enc,
+           const char *s, const char *end, const char **nextPtr,
+@@ -3955,11 +4176,8 @@ doContent(XML_Parser parser, int startTagLevel, const ENCODING *enc,
+         entity->open = false;
+         if (! context)
+           return XML_ERROR_NO_MEMORY;
+-        beforeHandler(parser);
+-        const int status = parser->m_externalEntityRefHandler(
+-            parser->m_externalEntityRefHandlerArg, context, entity->base,
+-            entity->systemId, entity->publicId);
+-        afterHandler(parser);
++        const int status
++            = callExternalEntityRefHandler(parser, context, entity);
+         if (! status)
+           return XML_ERROR_EXTERNAL_ENTITY_HANDLING;
+         poolDiscard(&parser->m_tempPool);
+@@ -4087,7 +4305,7 @@ doContent(XML_Parser parser, int startTagLevel, const ENCODING *enc,
+       }
+       break;
+     case XML_TOK_END_TAG:
+-      if (parser->m_tagLevel == startTagLevel)
++      if (parser->m_tagLevel <= startTagLevel)
+         return XML_ERROR_ASYNC_ENTITY;
+       else {
+         size_t len;
+@@ -4203,8 +4421,14 @@ doContent(XML_Parser parser, int startTagLevel, const ENCODING *enc,
+           = doCdataSection(parser, enc, &next, end, nextPtr, haveMore, account);
+       if (result != XML_ERROR_NONE)
+         return result;
+-      else if (! next) {
+-        parser->m_processor = cdataSectionProcessor;
++      if (! next) {
++        OPEN_INTERNAL_ENTITY *const openEntity = parser->m_openInternalEntities;
++        if (openEntity) {
++          openEntity->entity->insideCdata = true;
++          parser->m_processor = internalEntityProcessor;
++        } else {
++          parser->m_processor = cdataSectionProcessor;
++        }
+         return result;
+       }
+     } break;
+@@ -4357,14 +4581,24 @@ storeAtts(XML_Parser parser, const ENCODING *enc, const char *attStr,
+     const XML_Char *name = poolCopyString(&dtd->pool, tagNamePtr->str);
+     if (! name)
+       return XML_ERROR_NO_MEMORY;
++
++    /* Work on a temporary instance so that we do not leave a half-done
++       entry in the table on out-of-memory in setElementTypePrefix. */
++    ELEMENT_TYPE tempElem;
++    memset(&tempElem, 0, sizeof(ELEMENT_TYPE));
++    tempElem.name = name;
++    hashTableInit(&(tempElem.defaultAttForName), parser);
++
++    if (parser->m_ns && ! setElementTypePrefix(parser, &tempElem))
++      return XML_ERROR_NO_MEMORY;
++
+     elementType = (ELEMENT_TYPE *)lookup(parser, &dtd->elementTypes, name,
+                                          sizeof(ELEMENT_TYPE));
+     if (! elementType)
+       return XML_ERROR_NO_MEMORY;
+-    if (! elementType->defaultAttForName.parser)
+-      hashTableInit(&(elementType->defaultAttForName), parser);
+-    if (parser->m_ns && ! setElementTypePrefix(parser, elementType))
+-      return XML_ERROR_NO_MEMORY;
++
++    assert(elementType->name == name); /* i.e. a new element */
++    memcpy(elementType, &tempElem, sizeof(ELEMENT_TYPE));
+   }
+   const size_t nDefaultAtts = elementType->nDefaultAtts;
+ 
+@@ -4508,9 +4742,10 @@ storeAtts(XML_Parser parser, const ENCODING *enc, const char *attStr,
+     parser->m_idAttIndex = -1;
+ 
+   /* do attribute defaulting */
+-  for (size_t i = 0; i < nDefaultAtts; i++) {
+-    const DEFAULT_ATTRIBUTE *da = elementType->defaultAtts + i;
+-    if (! (da->id->name)[-1] && da->value) {
++  for (size_t i = 0; i < elementType->nValueDefaultIndex; i++) {
++    const DEFAULT_ATTRIBUTE *da
++        = elementType->defaultAtts + elementType->valueDefaultIndex[i];
++    if (! (da->id->name)[-1]) {
+       if (da->id->prefix) {
+         if (da->id->xmlns) {
+           enum XML_Error result = addBinding(parser, da->id->prefix, da->id,
+@@ -5928,11 +6163,8 @@ doProlog(XML_Parser parser, const ENCODING *enc, const char *s, const char *end,
+           if (parser->m_useForeignDTD)
+             entity->base = parser->m_curBase;
+           dtd->paramEntityRead = false;
+-          beforeHandler(parser);
+-          const int status = parser->m_externalEntityRefHandler(
+-              parser->m_externalEntityRefHandlerArg, NULL, entity->base,
+-              entity->systemId, entity->publicId);
+-          afterHandler(parser);
++          const int status
++              = callExternalEntityRefHandler(parser, /*context=*/NULL, entity);
+           if (! status)
+             return XML_ERROR_EXTERNAL_ENTITY_HANDLING;
+           if (dtd->paramEntityRead) {
+@@ -5978,11 +6210,8 @@ doProlog(XML_Parser parser, const ENCODING *enc, const char *s, const char *end,
+             return XML_ERROR_NO_MEMORY;
+           entity->base = parser->m_curBase;
+           dtd->paramEntityRead = false;
+-          beforeHandler(parser);
+-          const int status = parser->m_externalEntityRefHandler(
+-              parser->m_externalEntityRefHandlerArg, NULL, entity->base,
+-              entity->systemId, entity->publicId);
+-          afterHandler(parser);
++          const int status
++              = callExternalEntityRefHandler(parser, /*context=*/NULL, entity);
+           if (! status)
+             return XML_ERROR_EXTERNAL_ENTITY_HANDLING;
+           if (dtd->paramEntityRead) {
+@@ -6532,13 +6761,16 @@ doProlog(XML_Parser parser, const ENCODING *enc, const char *s, const char *end,
+       if (parser->m_groupConnector[parser->m_prologState.level] == ASCII_COMMA)
+         return XML_ERROR_SYNTAX;
+       if (dtd->in_eldecl
+-          && ! parser->m_groupConnector[parser->m_prologState.level]
+-          && (dtd->scaffold[dtd->scaffIndex[dtd->scaffLevel - 1]].type
+-              != XML_CTYPE_MIXED)) {
+-        dtd->scaffold[dtd->scaffIndex[dtd->scaffLevel - 1]].type
+-            = XML_CTYPE_CHOICE;
+-        if (parser->m_elementDeclHandler)
+-          handleDefault = XML_FALSE;
++          && ! parser->m_groupConnector[parser->m_prologState.level]) {
++        if (dtd->scaffLevel == 0)
++          return XML_ERROR_SYNTAX;
++        if (dtd->scaffold[dtd->scaffIndex[dtd->scaffLevel - 1]].type
++            != XML_CTYPE_MIXED) {
++          dtd->scaffold[dtd->scaffIndex[dtd->scaffLevel - 1]].type
++              = XML_CTYPE_CHOICE;
++          if (parser->m_elementDeclHandler)
++            handleDefault = XML_FALSE;
++        }
+       }
+       parser->m_groupConnector[parser->m_prologState.level] = ASCII_PIPE;
+       break;
+@@ -6616,11 +6848,8 @@ doProlog(XML_Parser parser, const ENCODING *enc, const char *s, const char *end,
+           dtd->paramEntityRead = false;
+           entity->open = true;
+           entityTrackingOnOpen(parser, entity, __LINE__);
+-          beforeHandler(parser);
+-          const int status = parser->m_externalEntityRefHandler(
+-              parser->m_externalEntityRefHandlerArg, NULL, entity->base,
+-              entity->systemId, entity->publicId);
+-          afterHandler(parser);
++          const int status
++              = callExternalEntityRefHandler(parser, /*context=*/NULL, entity);
+           if (! status) {
+             entityTrackingOnClose(parser, entity, __LINE__);
+             entity->open = false;
+@@ -6651,15 +6880,18 @@ doProlog(XML_Parser parser, const ENCODING *enc, const char *s, const char *end,
+       /* Element declaration stuff */
+ 
+     case XML_ROLE_ELEMENT_NAME:
++      // NOTE: `<!ELEMENT ...>` does not nest
++      if (dtd->in_eldecl)
++        return XML_ERROR_SYNTAX;
+       if (parser->m_elementDeclHandler) {
+         parser->m_declElementType = getElementType(parser, enc, s, next);
+         if (! parser->m_declElementType)
+           return XML_ERROR_NO_MEMORY;
+-        dtd->scaffLevel = 0;
+-        dtd->scaffCount = 0;
+-        dtd->in_eldecl = true;
+         handleDefault = XML_FALSE;
+       }
++      dtd->scaffLevel = 0;
++      dtd->scaffCount = 0;
++      dtd->in_eldecl = true;
+       break;
+ 
+     case XML_ROLE_CONTENT_ANY:
+@@ -6692,6 +6924,8 @@ doProlog(XML_Parser parser, const ENCODING *enc, const char *s, const char *end,
+ 
+     case XML_ROLE_CONTENT_PCDATA:
+       if (dtd->in_eldecl) {
++        if (dtd->scaffLevel == 0)
++          return XML_ERROR_SYNTAX;
+         dtd->scaffold[dtd->scaffIndex[dtd->scaffLevel - 1]].type
+             = XML_CTYPE_MIXED;
+         if (parser->m_elementDeclHandler)
+@@ -6755,10 +6989,12 @@ doProlog(XML_Parser parser, const ENCODING *enc, const char *s, const char *end,
+       if (dtd->in_eldecl) {
+         if (parser->m_elementDeclHandler)
+           handleDefault = XML_FALSE;
++        if (dtd->scaffLevel == 0)
++          return XML_ERROR_SYNTAX;
+         dtd->scaffLevel--;
+         dtd->scaffold[dtd->scaffIndex[dtd->scaffLevel]].quant = quant;
+         if (dtd->scaffLevel == 0) {
+-          if (! handleDefault) {
++          if (! handleDefault && dtd->scaffCount > 0) {
+             XML_Content *model = build_model(parser);
+             if (! model)
+               return XML_ERROR_NO_MEMORY;
+@@ -7444,16 +7680,29 @@ internalEntityProcessor(XML_Parser parser, const char *s, const char *end,
+                         tok, next, &next, XML_FALSE, XML_FALSE,
+                         XML_ACCOUNT_ENTITY_EXPANSION);
+     } else {
+-      result = doContent(parser, openEntity->startTagLevel,
+-                         parser->m_internalEncoding, textStart, textEnd, &next,
+-                         XML_FALSE, XML_ACCOUNT_ENTITY_EXPANSION);
++      if (entity->insideCdata) {
++        const char *start = textStart;
++        result = doCdataSection(parser, parser->m_internalEncoding, &start,
++                                textEnd, &next, XML_FALSE,
++                                XML_ACCOUNT_ENTITY_EXPANSION);
++        if (start) { // i.e. CDATA end reached
++          entity->insideCdata = false;
++          triggerReenter(parser);
++        }
++      } else
++        result = doContent(parser, openEntity->startTagLevel,
++                           parser->m_internalEncoding, textStart, textEnd,
++                           &next, XML_FALSE, XML_ACCOUNT_ENTITY_EXPANSION);
+     }
+ 
+     if (result != XML_ERROR_NONE)
+       return result;
++
++    assert(next != NULL);
++
+     // Check if entity is complete, if not, mark down how much of it is
+     // processed
+-    if (textEnd != next
++    if ((textEnd != next || entity->insideCdata)
+         && (parser->m_parsingStatus.parsing == XML_SUSPENDED
+             || (parser->m_parsingStatus.parsing == XML_PARSING
+                 && parser->m_reenter))) {
+@@ -7857,11 +8106,8 @@ storeEntityValue(XML_Parser parser, const ENCODING *enc,
+             dtd->paramEntityRead = false;
+             entity->open = true;
+             entityTrackingOnOpen(parser, entity, __LINE__);
+-            beforeHandler(parser);
+-            const int status = parser->m_externalEntityRefHandler(
+-                parser->m_externalEntityRefHandlerArg, NULL, entity->base,
+-                entity->systemId, entity->publicId);
+-            afterHandler(parser);
++            const int status = callExternalEntityRefHandler(
++                parser, /*context=*/NULL, entity);
+             if (! status) {
+               entityTrackingOnClose(parser, entity, __LINE__);
+               entity->open = false;
+@@ -8042,8 +8288,9 @@ static enum XML_Error
+ storeSelfEntityValue(XML_Parser parser, ENTITY *entity) {
+   // This will store "&amp;entity123;" in entity->textPtr
+   // to end up as "&entity123;" in the handler.
+-  const char *const entity_start = "&amp;";
+-  const char *const entity_end = ";";
++  const XML_Char entity_start[]
++      = {ASCII_AMP, ASCII_a, ASCII_m, ASCII_p, ASCII_SEMI, '\0'};
++  const XML_Char entity_end[] = {ASCII_SEMI, '\0'};
+ 
+   STRING_POOL *const pool = &(parser->m_dtd->entityValuePool);
+   if (! poolAppendString(pool, entity_start)
+@@ -8139,7 +8386,8 @@ static void
+ callDefaultHandler(XML_Parser parser, const XML_Char *s, size_t len) {
+   assert(parser->m_defaultHandler != NULL);
+   beforeHandler(parser);
+-  while (parser->m_defaultHandler && len > INT_MAX) {
++  while (parser->m_defaultHandler && len > INT_MAX
++         && (SIZE_MAX / sizeof(XML_Char) > INT_MAX)) {
+     parser->m_defaultHandler(parser->m_handlerArg, s, INT_MAX);
+     s += INT_MAX;
+     len -= INT_MAX;
+@@ -8202,7 +8450,8 @@ static void
+ reportCharacterData(XML_Parser parser, const XML_Char *s, size_t len) {
+   assert(parser->m_characterDataHandler != NULL);
+   beforeHandler(parser);
+-  while (parser->m_characterDataHandler && len > INT_MAX) {
++  while (parser->m_characterDataHandler && len > INT_MAX
++         && (SIZE_MAX / sizeof(XML_Char) > INT_MAX)) {
+     parser->m_characterDataHandler(parser->m_handlerArg, s, INT_MAX);
+     s += INT_MAX;
+     len -= INT_MAX;
+@@ -8218,16 +8467,15 @@ static int
+ defineAttribute(ELEMENT_TYPE *type, ATTRIBUTE_ID *attId, bool isCdata,
+                 bool isId, const XML_Char *value, XML_Parser parser) {
+   DEFAULT_ATTRIBUTE *att;
+-  if (value || isId) {
+-    /* The handling of default attributes gets messed up if we have
+-       a default which duplicates a non-default. */
+-    NAMED *const nameFound
+-        = lookup(parser, &(type->defaultAttForName), attId->name, 0);
+-    if (nameFound)
+-      return 1;
+-    if (isId && ! type->idAtt && ! attId->xmlns)
+-      type->idAtt = attId;
+-  }
++
++  NAMED *const nameFound
++      = lookup(parser, &(type->defaultAttForName), attId->name, 0);
++  if (nameFound)
++    return 1;
++
++  if (isId && ! type->idAtt && ! attId->xmlns)
++    type->idAtt = attId;
++
+   if (type->nDefaultAtts == type->allocDefaultAtts) {
+     /* Detect and prevent integer overflow */
+     if (type->allocDefaultAtts > SIZE_MAX / 2) {
+@@ -8244,12 +8492,21 @@ defineAttribute(ELEMENT_TYPE *type, ATTRIBUTE_ID *attId, bool isCdata,
+       return 0;
+     }
+ 
++    /* Grow the index list first: if the second allocation fails, the
++     * element type is left with its previous, still consistent capacity
++     * and defineAttribute() can be retried by the next declaration. */
++    size_t *const tempIndex
++        = REALLOC(parser, type->valueDefaultIndex, (count * sizeof(size_t)));
++    if (tempIndex == NULL)
++      return 0;
++    type->valueDefaultIndex = tempIndex;
++
+     DEFAULT_ATTRIBUTE *const temp = REALLOC(
+         parser, type->defaultAtts, (count * sizeof(DEFAULT_ATTRIBUTE)));
+     if (temp == NULL)
+       return 0;
+-    type->allocDefaultAtts = count;
+     type->defaultAtts = temp;
++    type->allocDefaultAtts = count;
+   }
+   att = type->defaultAtts + type->nDefaultAtts;
+   att->id = attId;
+@@ -8276,6 +8533,8 @@ defineAttribute(ELEMENT_TYPE *type, ATTRIBUTE_ID *attId, bool isCdata,
+     nameAndDefaultAttribute->initialized = true;
+   }
+ 
++  if (value)
++    type->valueDefaultIndex[type->nValueDefaultIndex++] = type->nDefaultAtts;
+   type->nDefaultAtts += 1;
+   return 1;
+ }
+@@ -8289,15 +8548,21 @@ setElementTypePrefix(XML_Parser parser, ELEMENT_TYPE *elementType) {
+       PREFIX *prefix;
+       const XML_Char *s;
+       for (s = elementType->name; s != name; s++) {
+-        if (! poolAppendChar(&dtd->pool, *s))
++        if (! poolAppendChar(&dtd->pool, *s)) {
++          poolDiscard(&dtd->pool);
+           return 0;
++        }
+       }
+-      if (! poolAppendChar(&dtd->pool, XML_T('\0')))
++      if (! poolAppendChar(&dtd->pool, XML_T('\0'))) {
++        poolDiscard(&dtd->pool);
+         return 0;
++      }
+       prefix = (PREFIX *)lookup(parser, &dtd->prefixes, poolStart(&dtd->pool),
+                                 sizeof(PREFIX));
+-      if (! prefix)
++      if (! prefix) {
++        poolDiscard(&dtd->pool);
+         return 0;
++      }
+       if (prefix->name == poolStart(&dtd->pool))
+         poolFinish(&dtd->pool);
+       else
+@@ -8314,7 +8579,7 @@ getAttributeId(XML_Parser parser, const ENCODING *enc, const char *start,
+                const char *end) {
+   DTD *const dtd = parser->m_dtd; /* save one level of indirection */
+   ATTRIBUTE_ID *id;
+-  const XML_Char *name;
++  XML_Char *name;
+   if (! poolAppendChar(&dtd->pool, XML_T('\0')))
+     return NULL;
+   name = poolStoreString(&dtd->pool, enc, start, end);
+@@ -8322,40 +8587,59 @@ getAttributeId(XML_Parser parser, const ENCODING *enc, const char *start,
+     return NULL;
+   /* skip quotation mark - its storage will be reused (like in name[-1]) */
+   ++name;
+-  id = (ATTRIBUTE_ID *)lookup(parser, &dtd->attributeIds, name,
+-                              sizeof(ATTRIBUTE_ID));
+-  if (! id)
+-    return NULL;
+-  if (id->name != name)
++
++  // NOTE: We cannot insert a half-made attribute into the table
++  //       and leave it there on out-of-memory later in this function.
++  //       So we work on a temporary `ATTRIBUTE_ID` instance and only
++  //       insert a copy of it into the table in the end when all else
++  //       has worked out already.
++
++  // Does an entry already exist?
++  id = (ATTRIBUTE_ID *)lookup(parser, &dtd->attributeIds, name, 0);
++  if (id != NULL) {
+     poolDiscard(&dtd->pool);
+-  else {
+-    poolFinish(&dtd->pool);
+-    if (! parser->m_ns)
+-      ;
+-    else if (name[0] == XML_T(ASCII_x) && name[1] == XML_T(ASCII_m)
+-             && name[2] == XML_T(ASCII_l) && name[3] == XML_T(ASCII_n)
+-             && name[4] == XML_T(ASCII_s)
+-             && (name[5] == XML_T('\0') || name[5] == XML_T(ASCII_COLON))) {
++    return id;
++  }
++  poolFinish(&dtd->pool);
++
++  ATTRIBUTE_ID tempId;
++  memset(&tempId, 0, sizeof(ATTRIBUTE_ID));
++  tempId.name = name;
++
++  if (parser->m_ns) {
++    if (name[0] == XML_T(ASCII_x) && name[1] == XML_T(ASCII_m)
++        && name[2] == XML_T(ASCII_l) && name[3] == XML_T(ASCII_n)
++        && name[4] == XML_T(ASCII_s)
++        && (name[5] == XML_T('\0') || name[5] == XML_T(ASCII_COLON))) {
+       if (name[5] == XML_T('\0'))
+-        id->prefix = &dtd->defaultPrefix;
+-      else
+-        id->prefix = (PREFIX *)lookup(parser, &dtd->prefixes, name + 6,
+-                                      sizeof(PREFIX));
+-      id->xmlns = true;
++        tempId.prefix = &dtd->defaultPrefix;
++      else {
++        tempId.prefix = (PREFIX *)lookup(parser, &dtd->prefixes, name + 6,
++                                         sizeof(PREFIX));
++        if (! tempId.prefix)
++          return NULL;
++      }
++      tempId.xmlns = true;
+     } else {
+       size_t i;
+       for (i = 0; name[i]; i++) {
+         /* attributes without prefix are *not* in the default namespace */
+         if (name[i] == XML_T(ASCII_COLON)) {
+-          if (! poolAppendChars(&dtd->pool, name, i))
++          if (! poolAppendChars(&dtd->pool, name, i)) {
++            poolDiscard(&dtd->pool);
+             return NULL;
+-          if (! poolAppendChar(&dtd->pool, XML_T('\0')))
++          }
++          if (! poolAppendChar(&dtd->pool, XML_T('\0'))) {
++            poolDiscard(&dtd->pool);
+             return NULL;
+-          id->prefix = (PREFIX *)lookup(parser, &dtd->prefixes,
+-                                        poolStart(&dtd->pool), sizeof(PREFIX));
+-          if (! id->prefix)
++          }
++          tempId.prefix = (PREFIX *)lookup(
++              parser, &dtd->prefixes, poolStart(&dtd->pool), sizeof(PREFIX));
++          if (! tempId.prefix) {
++            poolDiscard(&dtd->pool);
+             return NULL;
+-          if (id->prefix->name == poolStart(&dtd->pool))
++          }
++          if (tempId.prefix->name == poolStart(&dtd->pool)) // i.e. a new entry
+             poolFinish(&dtd->pool);
+           else
+             poolDiscard(&dtd->pool);
+@@ -8364,6 +8648,15 @@ getAttributeId(XML_Parser parser, const ENCODING *enc, const char *start,
+       }
+     }
+   }
++
++  id = (ATTRIBUTE_ID *)lookup(parser, &dtd->attributeIds, name,
++                              sizeof(ATTRIBUTE_ID));
++  if (! id)
++    return NULL;
++
++  assert(id->name == name); // i.e. a new entry, we checked for existence above
++  memcpy(id, &tempId, sizeof(ATTRIBUTE_ID));
++
+   return id;
+ }
+ 
+@@ -8591,6 +8884,7 @@ dtdReset(DTD *p, XML_Parser parser) {
+       break;
+     hashTableDestroy(&(e->defaultAttForName));
+     FREE(parser, e->defaultAtts);
++    FREE(parser, e->valueDefaultIndex);
+   }
+   hashTableClear(&(p->generalEntities));
+ #ifdef XML_DTD
+@@ -8633,6 +8927,7 @@ dtdDestroy(DTD *p, XML_Bool isDocEntity, XML_Parser parser) {
+       break;
+     hashTableDestroy(&(e->defaultAttForName));
+     FREE(parser, e->defaultAtts);
++    FREE(parser, e->valueDefaultIndex);
+   }
+   hashTableDestroy(&(p->generalEntities));
+ #ifdef XML_DTD
+@@ -8732,9 +9027,16 @@ dtdCopy(XML_Parser oldParser, DTD *newDtd, const DTD *oldDtd,
+       if (oldE->nDefaultAtts > SIZE_MAX / sizeof(DEFAULT_ATTRIBUTE)) {
+         return 0;
+       }
++      newE->valueDefaultIndex
++          = MALLOC(parser, oldE->nDefaultAtts * sizeof(size_t));
++      if (! newE->valueDefaultIndex) {
++        return 0;
++      }
+       newE->defaultAtts
+           = MALLOC(parser, oldE->nDefaultAtts * sizeof(DEFAULT_ATTRIBUTE));
+       if (! newE->defaultAtts) {
++        FREE(parser, newE->valueDefaultIndex);
++        newE->valueDefaultIndex = NULL;
+         return 0;
+       }
+     }
+@@ -8742,6 +9044,10 @@ dtdCopy(XML_Parser oldParser, DTD *newDtd, const DTD *oldDtd,
+       newE->idAtt = (ATTRIBUTE_ID *)lookup(oldParser, &(newDtd->attributeIds),
+                                            oldE->idAtt->name, 0);
+     newE->allocDefaultAtts = newE->nDefaultAtts = oldE->nDefaultAtts;
++    newE->nValueDefaultIndex = oldE->nValueDefaultIndex;
++    if (oldE->nValueDefaultIndex)
++      memcpy(newE->valueDefaultIndex, oldE->valueDefaultIndex,
++             oldE->nValueDefaultIndex * sizeof(size_t));
+     if (oldE->prefix)
+       newE->prefix = (PREFIX *)lookup(oldParser, &(newDtd->prefixes),
+                                       oldE->prefix->name, 0);
+@@ -8927,7 +9233,7 @@ hash(XML_Parser parser, KEY s, size_t keyLen) {
+ //
+ // When inserting, a block of `createSize` number of bytes will be allocated
+ // and set to zero, and the resulting block of memory will be considered
+-// to start with a `NAMED` structure, and `->name = name;` is performed.
++// to start with an `XML_CHAR *` member, and it is set to `name`.
+ // The fact that all other bytes in the structure are initially zero can
+ // be used to tell cases "existed and found" and "newly inserted" apart
+ // with the structure returned.
+@@ -8959,7 +9265,7 @@ lookupWithLength(XML_Parser parser, HASH_TABLE *table, KEY name, size_t nameLen,
+     unsigned long mask = (unsigned long)table->size - 1;
+     i = h & mask;
+     for (unsigned char step = 0; table->v[i];) {
+-      if (keyeq(name, nameLen, table->v[i]->name))
++      if (keyeq(name, nameLen, *(KEY *)(table->v[i])))
+         return table->v[i];
+       if (! step)
+         step = PROBE_STEP(h, mask, table->power);
+@@ -8992,7 +9298,7 @@ lookupWithLength(XML_Parser parser, HASH_TABLE *table, KEY name, size_t nameLen,
+       memset(newV, 0, tsize);
+       for (i = 0; i < table->size; i++)
+         if (table->v[i]) {
+-          KEY const key = table->v[i]->name;
++          KEY const key = *(KEY *)(table->v[i]);
+           unsigned long newHash = hash(parser, key, keylen(key));
+           size_t j = newHash & newMask;
+           for (unsigned char step = 0; newV[j];) {
+@@ -9014,12 +9320,13 @@ lookupWithLength(XML_Parser parser, HASH_TABLE *table, KEY name, size_t nameLen,
+       }
+     }
+   }
+-  assert(createSize >= sizeof(NAMED));
++  assert(createSize >= sizeof(KEY));
+   table->v[i] = MALLOC(table->parser, createSize);
+   if (! table->v[i])
+     return NULL;
+   memset(table->v[i], 0, createSize);
+-  table->v[i]->name = name; // NOTE: This requires and assumes zero termination!
++  *(KEY *)(table->v[i])
++      = name; // NOTE: This requires and assumes zero termination!
+   (table->used)++;
+   return table->v[i];
+ }
+@@ -9034,7 +9341,7 @@ lookupWithLength(XML_Parser parser, HASH_TABLE *table, KEY name, size_t nameLen,
+ //
+ // When inserting, a block of `createSize` number of bytes will be allocated
+ // and set to zero, and the resulting block of memory will be considered
+-// to start with a `NAMED` structure, and `->name = name;` is performed.
++// to start with an `XML_CHAR *` member, and it is set to `name`.
+ // The fact that all other bytes in the structure are initially zero can
+ // be used to tell cases "existed and found" and "newly inserted" apart
+ // with the structure returned.
+@@ -9417,6 +9724,8 @@ build_model(XML_Parser parser) {
+   XML_Content *ret;
+   XML_Char *str; /* the current string writing location */
+ 
++  assert(dtd->scaffCount > 0);
++
+   /* Detect and prevent integer overflow.
+    * The preprocessor guard addresses the "always false" warning
+    * from -Wtype-limits on platforms where
+@@ -9564,19 +9873,32 @@ getElementType(XML_Parser parser, const ENCODING *enc, const char *ptr,
+ 
+   if (! name)
+     return NULL;
++
++  /* Does an entry already exist? */
++  ret = (ELEMENT_TYPE *)lookup(parser, &dtd->elementTypes, name, 0);
++  if (ret != NULL) {
++    poolDiscard(&dtd->pool);
++    return ret;
++  }
++  poolFinish(&dtd->pool);
++
++  /* Work on a temporary instance so that we do not leave a half-done
++     entry in the table on out-of-memory in setElementTypePrefix. */
++  ELEMENT_TYPE tempElem;
++  memset(&tempElem, 0, sizeof(ELEMENT_TYPE));
++  tempElem.name = name;
++  hashTableInit(&(tempElem.defaultAttForName), getRootParserOf(parser, NULL));
++
++  if (! setElementTypePrefix(parser, &tempElem))
++    return NULL;
++
+   ret = (ELEMENT_TYPE *)lookup(parser, &dtd->elementTypes, name,
+                                sizeof(ELEMENT_TYPE));
+   if (! ret)
+     return NULL;
+-  if (! ret->defaultAttForName.parser)
+-    hashTableInit(&(ret->defaultAttForName), getRootParserOf(parser, NULL));
+-  if (ret->name != name)
+-    poolDiscard(&dtd->pool);
+-  else {
+-    poolFinish(&dtd->pool);
+-    if (! setElementTypePrefix(parser, ret))
+-      return NULL;
+-  }
++
++  assert(ret->name == name); /* i.e. a new entry */
++  memcpy(ret, &tempElem, sizeof(ELEMENT_TYPE));
+   return ret;
+ }
+ 
+diff --git a/lib/xmltok.c b/lib/xmltok.c
+index e2c114a5..9af869bb 100644
+--- a/lib/xmltok.c
++++ b/lib/xmltok.c
+@@ -276,39 +276,39 @@ enum { /* UTF8_cvalN is value of masked first byte of N byte sequence */
+ };
+ 
+ void
+-_INTERNAL_trim_to_complete_utf8_characters(const char *from,
+-                                           const char **fromLimRef) {
++trimToCompleteUtf8Characters(const char *from, const char **fromLimRef) {
+   const char *fromLim = *fromLimRef;
+-  size_t walked = 0;
+-  for (; fromLim > from; fromLim--, walked++) {
++  size_t continuationBytes = 0;
++  for (; fromLim > from; fromLim--) {
+     const unsigned char prev = (unsigned char)fromLim[-1];
+     if ((prev & 0xf8u)
+         == 0xf0u) { /* 4-byte character, lead by 0b11110xxx byte */
+-      if (walked + 1 >= 4) {
++      if (continuationBytes + 1 >= 4) {
+         fromLim += 4 - 1;
+         break;
+-      } else {
+-        walked = 0;
+       }
++      continuationBytes = 0;
+     } else if ((prev & 0xf0u)
+                == 0xe0u) { /* 3-byte character, lead by 0b1110xxxx byte */
+-      if (walked + 1 >= 3) {
++      if (continuationBytes + 1 >= 3) {
+         fromLim += 3 - 1;
+         break;
+-      } else {
+-        walked = 0;
+       }
++      continuationBytes = 0;
+     } else if ((prev & 0xe0u)
+                == 0xc0u) { /* 2-byte character, lead by 0b110xxxxx byte */
+-      if (walked + 1 >= 2) {
++      if (continuationBytes + 1 >= 2) {
+         fromLim += 2 - 1;
+         break;
+-      } else {
+-        walked = 0;
+       }
++      continuationBytes = 0;
+     } else if ((prev & 0x80u)
+                == 0x00u) { /* 1-byte character, matching 0b0xxxxxxx */
+       break;
++    } else if ((prev & 0xC0u) == 0x80u) { /* continuation byte */
++      continuationBytes++;
++    } else {
++      continuationBytes = 0;
+     }
+   }
+   *fromLimRef = fromLim;
+@@ -332,7 +332,7 @@ utf8_toUtf8(const ENCODING *enc, const char **fromP, const char *fromLim,
+   /* Avoid copying partial characters (from incomplete input). */
+   {
+     const char *const fromLimBefore = fromLim;
+-    _INTERNAL_trim_to_complete_utf8_characters(*fromP, &fromLim);
++    trimToCompleteUtf8Characters(*fromP, &fromLim);
+     if (fromLim < fromLimBefore) {
+       input_incomplete = true;
+     }
+diff --git a/lib/xmltok_impl.c b/lib/xmltok_impl.c
+index 0e867689..60448d38 100644
+--- a/lib/xmltok_impl.c
++++ b/lib/xmltok_impl.c
+@@ -822,6 +822,7 @@ PREFIX(scanLt)(const ENCODING *enc, const char *ptr, const char *end,
+ static int
+ PREFIX(contentTok)(const ENCODING *enc, const char *ptr, const char *end,
+                    const char **nextTokPtr) {
++  bool partialCharacterRemoved = false;
+   if (ptr >= end)
+     return XML_TOK_NONE;
+   if (MINBPC(enc) > 1) {
+@@ -830,6 +831,7 @@ PREFIX(contentTok)(const ENCODING *enc, const char *ptr, const char *end,
+       n &= ~(MINBPC(enc) - 1);
+       if (n == 0)
+         return XML_TOK_PARTIAL;
++      partialCharacterRemoved = true;
+       end = ptr + n;
+     }
+   }
+@@ -840,8 +842,12 @@ PREFIX(contentTok)(const ENCODING *enc, const char *ptr, const char *end,
+     return PREFIX(scanRef)(enc, ptr + MINBPC(enc), end, nextTokPtr);
+   case BT_CR:
+     ptr += MINBPC(enc);
+-    if (! HAS_CHAR(enc, ptr, end))
+-      return XML_TOK_TRAILING_CR;
++    if (! HAS_CHAR(enc, ptr, end)) {
++      if (partialCharacterRemoved)
++        return XML_TOK_PARTIAL;
++      else
++        return XML_TOK_TRAILING_CR;
++    }
+     if (BYTE_TYPE(enc, ptr) == BT_LF)
+       ptr += MINBPC(enc);
+     *nextTokPtr = ptr;
+@@ -851,13 +857,21 @@ PREFIX(contentTok)(const ENCODING *enc, const char *ptr, const char *end,
+     return XML_TOK_DATA_NEWLINE;
+   case BT_RSQB:
+     ptr += MINBPC(enc);
+-    if (! HAS_CHAR(enc, ptr, end))
+-      return XML_TOK_TRAILING_RSQB;
++    if (! HAS_CHAR(enc, ptr, end)) {
++      if (partialCharacterRemoved)
++        return XML_TOK_PARTIAL;
++      else
++        return XML_TOK_TRAILING_RSQB;
++    }
+     if (! CHAR_MATCHES(enc, ptr, ASCII_RSQB))
+       break;
+     ptr += MINBPC(enc);
+-    if (! HAS_CHAR(enc, ptr, end))
+-      return XML_TOK_TRAILING_RSQB;
++    if (! HAS_CHAR(enc, ptr, end)) {
++      if (partialCharacterRemoved)
++        return XML_TOK_PARTIAL;
++      else
++        return XML_TOK_TRAILING_RSQB;
++    }
+     if (! CHAR_MATCHES(enc, ptr, ASCII_GT)) {
+       ptr -= MINBPC(enc);
+       break;

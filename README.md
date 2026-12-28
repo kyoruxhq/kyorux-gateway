@@ -125,7 +125,7 @@ SPDX SBOM. Release images are signed with keyless cosign from the public
 repository and recorded in a public transparency log. Verify one with:
 
 ```bash
-cosign verify ghcr.io/kyoruxhq/kyorux-gateway:1.0.2 \
+cosign verify ghcr.io/kyoruxhq/kyorux-gateway:1.0.3 \
   --certificate-identity 'https://github.com/kyoruxhq/kyorux-gateway/.github/workflows/sign-release.yml@refs/heads/main' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```

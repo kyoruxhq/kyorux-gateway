@@ -14,15 +14,37 @@ local function pinned(name)
 end
 
 
+local function loaded_library(name)
+  local maps = assert(io.open("/proc/self/maps"))
+  local path = maps:read("*a"):match("(/[^\n]*/" .. name .. "%.so[^\n]*)")
+  maps:close()
+  local lib = assert(io.open(assert(path, name .. " is not loaded"), "rb"))
+  local content = lib:read("*a")
+  lib:close()
+  return content
+end
+
+
 local function utf16le(s)
   return (s:gsub(".", function(c) return c .. "\0" end))
 end
 
 
 describe("kyorux native libraries", function()
+  it("loads OpenSSL with the DTLS fragment fix (CVE-2026-95690)", function()
+    -- SSLfatal passes this new function's name to ERR_set_debug even after stripping.
+    assert.is_truthy(loaded_library("libssl"):find("dtls1_hm_fragment_flatten", 1, true))
+  end)
+
   describe("libexpat through luaexpat", function()
     it("is the version pinned in .requirements", function()
       assert.equal("expat_" .. pinned("LIBEXPAT"), lxp._EXPAT_VERSION)
+    end)
+
+    it("has the security fixes merged after 2.11.0", function()
+      -- luaexpat cannot reach the last fix (CVE-2026-154165), so look for the
+      -- message that it adds to the library this process loaded
+      assert.is_truthy(loaded_library("libexpat"):find("parser not safe to start", 1, true))
     end)
 
     it("parses an STS response the way lua-resty-aws reads it", function()

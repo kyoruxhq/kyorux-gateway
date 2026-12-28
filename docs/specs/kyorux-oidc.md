@@ -901,7 +901,7 @@ library's recommendation for every call to the provider.
   and `ngx.ctx.authenticated_groups`, so groups an earlier plugin set without
   a credential never apply to it.
 - Plugin data for other plugins: `kong.ctx.shared.kyorux_oidc = { claims,
-  scopes, method }` (the token itself is not exposed).
+  scopes, method, credential }` (the token itself is not exposed).
 
 ## 9. Security rules
 
