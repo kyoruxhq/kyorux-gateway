@@ -15,7 +15,7 @@ registry.
 
 ```bash
 helm upgrade --install kyorux oci://ghcr.io/kyoruxhq/charts/kyorux \
-  --version 1.0.3 -n kyorux -f values-admin-auth.yaml
+  --version 1.0.4 -n kyorux -f values-admin-auth.yaml
 ```
 
 Select the desired published release version. The chart includes its pinned
