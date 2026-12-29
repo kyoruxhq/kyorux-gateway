@@ -48,7 +48,7 @@ Both read your Kong Gateway OSS 3.x configuration and share one image name.
 | --- | --- | --- |
 | Use it for | **Production** | Staging and tests |
 | Engine | Lua on nginx, like Kong OSS | Rust on Pingora |
-| Image | `ghcr.io/kyoruxhq/kyorux-gateway:1.0.4` | `ghcr.io/kyoruxhq/kyorux-gateway:2.0.0-beta.5` |
+| Image | `ghcr.io/kyoruxhq/kyorux-gateway:1.0.4` | `ghcr.io/kyoruxhq/kyorux-gateway:2.0.0-beta.6` |
 | Source | This repository | [kyoruxhq/kyorux](https://github.com/kyoruxhq/kyorux) |
 | Your Lua plugins | Yes | Through a Lua sidecar, or ported |
 | Custom nginx template | Yes | No |
