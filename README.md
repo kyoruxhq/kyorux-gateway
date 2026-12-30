@@ -106,7 +106,7 @@ docker run -d --name kyorux \
   -e KONG_DECLARATIVE_CONFIG=/kong/kong.yml \
   -v "$PWD/kong.yml:/kong/kong.yml:ro" \
   -p 8000:8000 \
-  ghcr.io/kyoruxhq/kyorux-gateway:main
+  ghcr.io/kyoruxhq/kyorux-gateway:1.0.4
 
 curl -i http://localhost:8000/httpbin/get
 ```

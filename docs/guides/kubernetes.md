@@ -8,18 +8,50 @@ KIC with its own token, emergency token, audit log on stdout.
 
 ## Install with the Kyorux chart
 
-Create the release namespace and Admin API token Secret as described in the
-[chart guide](../../charts/kyorux/README.md#admin-api-authentication). Use
-`values-admin-auth.yaml` from the matching release to install from the OCI
-registry.
+You need `kubectl`, Helm 3.19 or later and Docker.
 
-```bash
-helm upgrade --install kyorux oci://ghcr.io/kyoruxhq/charts/kyorux \
-  --version 1.0.4 -n kyorux -f values-admin-auth.yaml
-```
+1. Create the token that Kong Ingress Controller uses for the Admin API. The
+   command prints it once.
 
-Select the desired published release version. The chart includes its pinned
-Helm dependencies. For a source checkout, run from the repository root:
+   ```bash
+   docker run --rm --entrypoint kong ghcr.io/kyoruxhq/kyorux-gateway:1.0.4 \
+     kyorux admin-token --name kic --role rw
+   ```
+
+2. Store the token in the cluster. This chart does not need the
+   `kic:rw:...` line.
+
+   ```bash
+   kubectl create namespace kyorux
+   kubectl -n kyorux create secret generic kyorux-kic-token \
+     --from-literal=token='<token>'
+   ```
+
+3. Download the values file of the release and install.
+
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/kyoruxhq/kyorux-gateway/v1.0.4/charts/kyorux/values-admin-auth.yaml
+   helm upgrade --install kyorux oci://ghcr.io/kyoruxhq/charts/kyorux \
+     --version 1.0.4 -n kyorux -f values-admin-auth.yaml
+   kubectl -n kyorux rollout status deploy/kyorux-gateway
+   ```
+
+4. Try it with the [example workload](#example-workload).
+
+   ```bash
+   kubectl apply -f https://raw.githubusercontent.com/kyoruxhq/kyorux-gateway/v1.0.4/kyorux/k8s/demo.yaml
+   kubectl -n kyorux port-forward svc/kyorux-gateway-proxy 18080:80
+   ```
+
+   In another terminal:
+
+   ```bash
+   curl -i -H 'apikey: alice-secret-key' localhost:18080/echo   # 200
+   curl -i localhost:18080/echo                                 # 401
+   ```
+
+The chart includes its pinned Helm dependencies. To install from a source
+checkout, run from the repository root:
 
 ```bash
 helm dependency build --skip-refresh charts/kyorux
@@ -39,7 +71,7 @@ ingress chart.
 ```bash
 helm repo add kong https://charts.konghq.com
 helm install kong kong/ingress -n kong --create-namespace \
-  -f kyorux/k8s/values-dropin.yaml
+  -f https://raw.githubusercontent.com/kyoruxhq/kyorux-gateway/main/kyorux/k8s/values-dropin.yaml
 ```
 
 [`values-dropin.yaml`](../../kyorux/k8s/values-dropin.yaml) only changes the
@@ -56,6 +88,9 @@ Two notes:
   Complete steps 2 through 4 to configure token authentication and strict
   startup checks.
 
+Steps 2 to 4 use files from this repository. Clone it and run the commands
+from its root.
+
 ### 2. Give KIC its own token first (no downtime)
 
 Use **one token per client** (KIC, CI, people): the audit log then says who
@@ -65,7 +100,7 @@ Generate KIC's token with the Kyorux image. It prints the token once and the
 hashed line for the gateway:
 
 ```bash
-docker run --rm --entrypoint kong ghcr.io/kyoruxhq/kyorux-gateway:main \
+docker run --rm --entrypoint kong ghcr.io/kyoruxhq/kyorux-gateway:1.0.4 \
   kyorux admin-token --name kic --role rw
 
 kubectl -n kong create secret generic kyorux-kic-token --from-literal=token=<token>
