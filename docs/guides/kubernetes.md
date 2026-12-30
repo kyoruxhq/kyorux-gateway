@@ -105,6 +105,48 @@ inside the cluster and requires token authentication by default. See the [chart 
 for image access, Admin API authentication, KyUI and migration from Kong's
 ingress chart.
 
+## Without cluster-admin permissions
+
+You can run the gateway alone with an account that only has permissions in its
+namespace. The configuration comes from a ConfigMap instead of Ingress
+resources.
+
+Kong Ingress Controller needs CRDs and a ClusterRole, also when it watches a
+single namespace. A cluster admin has to install it.
+
+1. Create the token and its Secret as in
+   [New installation](#new-installation-the-kyorux-chart), in your own
+   namespace. Use the token that the command prints. The gateway does not start
+   with a token that is too short.
+
+2. Save your configuration as `kong.yml` and create the ConfigMap.
+
+   ```bash
+   kubectl -n my-namespace create configmap kyorux-config --from-file=kong.yml
+   ```
+
+3. Install the gateway. `values-admin-auth.yaml` is the file from
+   [New installation](#new-installation-the-kyorux-chart).
+
+   ```bash
+   helm upgrade --install kyorux oci://ghcr.io/kyoruxhq/charts/kyorux \
+     --version 1.0.4 -n my-namespace -f values-admin-auth.yaml --skip-crds \
+     --set ingress.controller.enabled=false \
+     --set ingress.gateway.ingressController.installCRDs=false \
+     --set ingress.gateway.dblessConfig.configMap=kyorux-config
+   ```
+
+If an admin already installed Kong with its chart, permission to edit the
+Deployment is enough to try the image:
+
+```bash
+kubectl -n kong set image deploy/kong-gateway '*=ghcr.io/kyoruxhq/kyorux-gateway:1.0.4'
+```
+
+`helm upgrade` needs more permissions, because the chart reads the CRDs. The
+next `helm upgrade` by the admin restores the image in the chart values, so
+change it there too if you keep Kyorux.
+
 ## Protect the Admin API with Kong's chart (optional)
 
 These steps use files from this repository. Clone it and run the commands
