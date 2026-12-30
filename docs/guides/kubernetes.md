@@ -6,6 +6,8 @@ Ingress Controller and the gateway) by swapping the gateway image. Validated
 with chart 0.24.0, KIC 3.5 and Kubernetes 1.37 in kind: image swap,
 KIC with its own token, emergency token, audit log on stdout.
 
+You can [install KyUI with Kyorux or connect it to an existing gateway](kyui-kubernetes.md).
+
 ## Coming from Kong: swap the image
 
 If you run Kong with its official chart (`kong/ingress`), change the image and
