@@ -12,7 +12,7 @@ Already run Kyorux? [Install KyUI alone](#install-kyui-alone).
 
 Use a clean Kubernetes 1.27+ cluster with permission to install CRDs and
 cluster roles. You need Bash, OpenSSL 3, kubectl and Helm 3.19. Run the
-blocks in order in one private shell. Chart 1.0.4 includes Kyorux 1.0.4
+blocks in order in one private shell. Chart 1.0.5 includes Kyorux 1.0.5
 and defaults to `ghcr.io/kyoruxhq/kyorux-ui:1.0.2` when you enable KyUI.
 
 Keep the release name and namespace below. The database URL and the
@@ -123,7 +123,7 @@ ingress:
 YAML
 
 helm install kyorux oci://ghcr.io/kyoruxhq/charts/kyorux \
-  --version 1.0.4 -n "$ns" -f "$work/values.yaml" --wait --timeout 10m
+  --version 1.0.5 -n "$ns" -f "$work/values.yaml" --wait --timeout 10m
 ```
 
 KyUI can restart a few times until the gateway is ready.
@@ -168,7 +168,7 @@ and controller for this release.
 unset console_token
 kubectl -n "$ns" create secret generic gateway-ca --from-file=ca.crt
 helm install kyorux oci://ghcr.io/kyoruxhq/charts/kyorux \
-  --version 1.0.4 -n "$ns" -f "$work/values.yaml" --wait --timeout 10m \
+  --version 1.0.5 -n "$ns" -f "$work/values.yaml" --wait --timeout 10m \
   --set ingress.gateway.enabled=false,ingress.controller.enabled=false \
   --set-string kyui.admin.url="$admin_url"
 ```
@@ -189,7 +189,7 @@ there are no saved connections. Change its URL or token under **Connections**.
   for `KYUI_COOKIE_SECURE=true`.
 - Set [`KYUI_TRUST_PROXY`](https://github.com/kyoruxhq/kyorux-ui/tree/v1.0.2#reverse-proxies-and-sign-in-limits)
   to the trusted proxy IPs or CIDRs for sign-in limits and audit logs.
-  Chart 1.0.4 needs a Helm post-renderer or a Deployment patch to add
+  Chart 1.0.5 needs a Helm post-renderer or a Deployment patch to add
   this variable to the KyUI container.
 - Assign `viewer`, `editor` or `admin` by need. Enable MFA and store recovery
   codes securely.

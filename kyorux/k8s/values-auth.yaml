@@ -4,7 +4,7 @@
 # can be rotated alone. Generate it with the Kyorux image (prints the token once
 # and the hashed config line):
 #
-#   docker run --rm --entrypoint kong ghcr.io/kyoruxhq/kyorux-gateway:1.0.4 \
+#   docker run --rm --entrypoint kong ghcr.io/kyoruxhq/kyorux-gateway:1.0.5 \
 #     kyorux admin-token --name kic --role rw
 #
 #   kubectl -n kong create secret generic kyorux-kic-token --from-literal=token=<token>
@@ -16,7 +16,7 @@
 gateway:
   image:
     repository: ghcr.io/kyoruxhq/kyorux-gateway
-    tag: 1.0.4
+    tag: 1.0.5
     effectiveSemver: 3.9.4
   env:
     kyorux_admin_auth: "on"

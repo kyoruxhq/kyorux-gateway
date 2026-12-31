@@ -7,7 +7,7 @@ KyUI is optional.
 
 ## Standalone gateway
 
-Available from chart **1.0.5**. For 1.0.4, follow
+Available from chart 1.0.5. For the first steps, see
 [Without cluster-admin permissions](../../docs/guides/kubernetes.md#without-cluster-admin-permissions).
 
 Set `ingress.enabled=false` to install only namespaced resources. Helm skips
@@ -80,7 +80,7 @@ version with the release you want):
 
 ```sh
 helm upgrade --install kyorux oci://ghcr.io/kyoruxhq/charts/kyorux \
-  --version 1.0.2 -n kyorux -f values-admin-auth.yaml
+  --version 1.0.5 -n kyorux -f values-admin-auth.yaml
 ```
 
 All Helm dependencies are included. For a private chart package, log in to

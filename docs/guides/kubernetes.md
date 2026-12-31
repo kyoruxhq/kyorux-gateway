@@ -16,7 +16,7 @@ keep everything else. You do not need a token or a new release.
 ```bash
 helm upgrade kong kong/ingress -n kong --reuse-values \
   --set gateway.image.repository=ghcr.io/kyoruxhq/kyorux-gateway \
-  --set gateway.image.tag=1.0.4 \
+  --set gateway.image.tag=1.0.5 \
   --set gateway.image.effectiveSemver=3.9.4
 ```
 
@@ -57,7 +57,7 @@ You need `kubectl`, Helm 3.19 or later and Docker.
    command prints it once.
 
    ```bash
-   docker run --rm --entrypoint kong ghcr.io/kyoruxhq/kyorux-gateway:1.0.4 \
+   docker run --rm --entrypoint kong ghcr.io/kyoruxhq/kyorux-gateway:1.0.5 \
      kyorux admin-token --name kic --role rw
    ```
 
@@ -73,16 +73,16 @@ You need `kubectl`, Helm 3.19 or later and Docker.
 3. Download the values file of the release and install.
 
    ```bash
-   curl -fsSLO https://raw.githubusercontent.com/kyoruxhq/kyorux-gateway/v1.0.4/charts/kyorux/values-admin-auth.yaml
+   curl -fsSLO https://raw.githubusercontent.com/kyoruxhq/kyorux-gateway/v1.0.5/charts/kyorux/values-admin-auth.yaml
    helm upgrade --install kyorux oci://ghcr.io/kyoruxhq/charts/kyorux \
-     --version 1.0.4 -n kyorux -f values-admin-auth.yaml
+     --version 1.0.5 -n kyorux -f values-admin-auth.yaml
    kubectl -n kyorux rollout status deploy/kyorux-gateway
    ```
 
 4. Try it with the [example workload](#example-workload).
 
    ```bash
-   kubectl apply -f https://raw.githubusercontent.com/kyoruxhq/kyorux-gateway/v1.0.4/kyorux/k8s/demo.yaml
+   kubectl apply -f https://raw.githubusercontent.com/kyoruxhq/kyorux-gateway/v1.0.5/kyorux/k8s/demo.yaml
    kubectl -n kyorux port-forward svc/kyorux-gateway-proxy 18080:80
    ```
 
@@ -116,10 +116,15 @@ resources.
 Kong Ingress Controller needs CRDs and a ClusterRole, also when it watches a
 single namespace. A cluster admin has to install it.
 
-1. Create the token and its Secret as in
-   [New installation](#new-installation-the-kyorux-chart), in your own
-   namespace. Use the token that the command prints. The gateway does not start
-   with a token that is too short.
+1. Create a token. The gateway does not start with a token shorter than 32
+   characters, so use the one that this command prints.
+
+   ```bash
+   docker run --rm --entrypoint kong ghcr.io/kyoruxhq/kyorux-gateway:1.0.5 \
+     kyorux admin-token --name admin --role rw
+   kubectl -n my-namespace create secret generic kyorux-admin-token \
+     --from-literal=token='<token>'
+   ```
 
 2. Save your configuration as `kong.yml` and create the ConfigMap.
 
@@ -127,22 +132,22 @@ single namespace. A cluster admin has to install it.
    kubectl -n my-namespace create configmap kyorux-config --from-file=kong.yml
    ```
 
-3. Install the gateway. `values-admin-auth.yaml` is the file from
-   [New installation](#new-installation-the-kyorux-chart).
+3. Install the gateway alone.
 
    ```bash
    helm upgrade --install kyorux oci://ghcr.io/kyoruxhq/charts/kyorux \
-     --version 1.0.4 -n my-namespace -f values-admin-auth.yaml --skip-crds \
-     --set ingress.controller.enabled=false \
-     --set ingress.gateway.ingressController.installCRDs=false \
-     --set ingress.gateway.dblessConfig.configMap=kyorux-config
+     --version 1.0.5 -n my-namespace \
+     --set ingress.enabled=false --set standalone.configMap=kyorux-config
    ```
+
+The chart can also run this mode with PostgreSQL. See
+[Standalone gateway](https://github.com/kyoruxhq/kyorux-gateway/tree/main/charts/kyorux#standalone-gateway).
 
 If an admin already installed Kong with its chart, permission to edit the
 Deployment is enough to try the image:
 
 ```bash
-kubectl -n kong set image deploy/kong-gateway '*=ghcr.io/kyoruxhq/kyorux-gateway:1.0.4'
+kubectl -n kong set image deploy/kong-gateway '*=ghcr.io/kyoruxhq/kyorux-gateway:1.0.5'
 ```
 
 `helm upgrade` needs more permissions, because the chart reads the CRDs. The
@@ -163,7 +168,7 @@ Generate KIC's token with the Kyorux image. It prints the token once and the
 hashed line for the gateway:
 
 ```bash
-docker run --rm --entrypoint kong ghcr.io/kyoruxhq/kyorux-gateway:1.0.4 \
+docker run --rm --entrypoint kong ghcr.io/kyoruxhq/kyorux-gateway:1.0.5 \
   kyorux admin-token --name kic --role rw
 
 kubectl -n kong create secret generic kyorux-kic-token --from-literal=token=<token>
