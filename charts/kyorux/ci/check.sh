@@ -103,6 +103,94 @@ if grep -Fq 'KONG_KYORUX_READINESS_PG_TIMEOUT' "$rendered/gateway.yaml"; then
   exit 1
 fi
 
+standalone=(--set ingress.enabled=false)
+postgres=("${standalone[@]}" --set standalone.database=postgres,standalone.postgresql.host=db.internal)
+helm lint --strict "$chart" "${standalone[@]}"
+helm lint --strict "$chart" "${postgres[@]}" --set standalone.postgresql.migrations=bootstrap
+helm template kyorux "$chart" --include-crds "${standalone[@]}" > "$rendered/dbless.yaml"
+helm template kyorux "$chart" --include-crds "${postgres[@]}" > "$rendered/postgres.yaml"
+
+for manifest in "$rendered/dbless.yaml" "$rendered/postgres.yaml"; do
+  if grep -q '^# Source: kyorux/charts/' "$manifest" ||
+     grep '^kind:' "$manifest" | grep -Ev '^kind: (Deployment|Service|ConfigMap)$'; then
+    echo "Unexpected dependency or optional resource in $manifest" >&2
+    exit 1
+  fi
+  test "$(grep -c '^kind: Deployment$' "$manifest")" = 1
+  test "$(grep -c '^kind: Service$' "$manifest")" = 1
+  grep -Fq 'name: kyorux-proxy' "$manifest"
+  grep -Fq "image: \"ghcr.io/kyoruxhq/kyorux-gateway:$app_version\"" "$manifest"
+  grep -Fq 'runAsNonRoot: true' "$manifest"
+  grep -Fq 'value: "127.0.0.1:8444 ssl"' "$manifest"
+  grep -Fq 'key: token' "$manifest"
+  grep -A1 'name: KONG_KYORUX_ADMIN_AUTH$' "$manifest" | grep -F 'value: "on"' >/dev/null
+  grep -A1 'name: KONG_KYORUX_ADMIN_EXPOSURE$' "$manifest" | grep -F 'value: "error"' >/dev/null
+  grep -A4 'name: KONG_KYORUX_ADMIN_AUTH_TOKEN$' "$manifest" | grep -F 'name: "kyorux-admin-token"' >/dev/null
+  grep -A2 'livenessProbe:' "$manifest" | grep -F 'command: [kong-health]' >/dev/null
+  grep -A4 'readinessProbe:' "$manifest" | grep -F 'path: /status/ready' >/dev/null
+  grep -A4 'readinessProbe:' "$manifest" | grep -F 'timeoutSeconds: 5' >/dev/null
+done
+
+grep -Fq 'kind: ConfigMap' "$rendered/dbless.yaml"
+grep -Fq 'kong.yml: |-' "$rendered/dbless.yaml"
+grep -Fq 'mountPath: /etc/kyorux' "$rendered/dbless.yaml"
+grep -Fq 'value: /etc/kyorux/kong.yml' "$rendered/dbless.yaml"
+grep -A1 'name: KONG_DATABASE' "$rendered/dbless.yaml" | grep -F 'value: "off"' >/dev/null
+grep -A1 'name: KONG_DATABASE' "$rendered/postgres.yaml" | grep -F 'value: postgres' >/dev/null
+grep -A4 'name: KONG_PG_PASSWORD' "$rendered/postgres.yaml" | grep -F 'name: "kyorux-postgres"' >/dev/null
+grep -A1 'name: KONG_KYORUX_READINESS_PG_TIMEOUT' "$rendered/postgres.yaml" | grep -F 'value: "4000"' >/dev/null
+if grep -Eq 'KONG_PG_|KONG_KYORUX_READINESS_PG_TIMEOUT' "$rendered/dbless.yaml" ||
+   grep -Eq 'kind: ConfigMap|KONG_DECLARATIVE_CONFIG' "$rendered/postgres.yaml"; then
+  echo "Standalone database modes leaked into each other" >&2
+  exit 1
+fi
+
+helm template kyorux "$chart" --include-crds "${standalone[@]}" \
+  --set standalone.hpa.enabled=true,standalone.hpa.minReplicas=3,standalone.pdb.enabled=true > "$rendered/scaled.yaml"
+grep -Fq 'minReplicas: 3' "$rendered/scaled.yaml"
+grep -Fq 'kind: HorizontalPodAutoscaler' "$rendered/scaled.yaml"
+grep -Fq 'kind: PodDisruptionBudget' "$rendered/scaled.yaml"
+if grep -q '^  replicas:' "$rendered/scaled.yaml"; then
+  echo "Deployment overrides the autoscaler" >&2
+  exit 1
+fi
+
+for migration in bootstrap:pre-install up:pre-upgrade finish:post-upgrade; do
+  phase=${migration%:*}
+  helm template kyorux "$chart" "${postgres[@]}" --set standalone.postgresql.migrations="$phase" \
+    --show-only templates/migrations.yaml > "$rendered/job.yaml"
+  grep -Fq 'kind: Job' "$rendered/job.yaml"
+  grep -Fq "helm.sh/hook: \"${migration#*:}\"" "$rendered/job.yaml"
+  grep -Fq "args: [\"kong\", \"migrations\", \"$phase\"]" "$rendered/job.yaml"
+  grep -Fq 'name: "kyorux-postgres"' "$rendered/job.yaml"
+  if grep -Fq 'KYORUX_ADMIN' "$rendered/job.yaml"; then
+    echo "Migration Job received Admin API settings" >&2
+    exit 1
+  fi
+done
+
+expect_render_failure 'requires standalone.database=postgres' "${standalone[@]}" --set standalone.postgresql.migrations=bootstrap
+expect_render_failure 'standalone.postgresql.host is required' "${standalone[@]}" --set standalone.database=postgres
+expect_render_failure 'standalone.admin.tokens requires' "${standalone[@]}" --set standalone.admin.tokens=alice:rw:short
+expect_render_failure '/kyui/enabled' "${standalone[@]}" -f "$chart/ci/kyui-values.yaml"
+expect_render_failure 'at least 32 characters' "${controller_token[@]}" \
+  --set-string ingress.gateway.env.kyorux_admin_auth_token=1234567890123456789012345678901
+
+printf '_format_version: "3.0"\nroutes: [{name: test, paths: [/test]}]\n' > "$rendered/kong.yml"
+helm template kyorux "$chart" "${standalone[@]}" --set-file standalone.declarativeConfig="$rendered/kong.yml" \
+  --set standalone.admin.tokens=alice:ro:$(printf 'a%.0s' {1..64}) > "$rendered/inline.yaml"
+grep -Fq 'paths: [/test]' "$rendered/inline.yaml"
+grep -Fq 'checksum/config:' "$rendered/inline.yaml"
+grep -Fq 'name: KONG_KYORUX_ADMIN_AUTH_TOKENS' "$rendered/inline.yaml"
+
+helm template kyorux "$chart" "${standalone[@]}" --set standalone.configMap=kyorux-config \
+  --include-crds > "$rendered/external.yaml"
+grep -Fq 'name: "kyorux-config"' "$rendered/external.yaml"
+if grep -Eq '^kind: ConfigMap|checksum/config|/hello' "$rendered/external.yaml"; then
+  echo "External configuration also rendered the inline config" >&2
+  exit 1
+fi
+
 probes=("${auth[@]}" -f "$chart/values-postgres-probes.yaml" --set ingress.gateway.env.database=postgres)
 helm lint --strict "$chart" "${probes[@]}"
 helm template kyorux "$chart" "${probes[@]}" \
@@ -222,6 +310,8 @@ for dependency in ingress ingress/charts/kong ingress/charts/kong/charts/postgre
   grep -Fxq "kyorux/charts/$dependency/LICENSE" "$rendered/package-files"
 done
 helm lint --strict "$package" "${auth[@]}"
+helm template kyorux "$package" --include-crds "${standalone[@]}" > "$rendered/standalone-package.yaml"
+diff -u "$rendered/dbless.yaml" "$rendered/standalone-package.yaml"
 helm template kyorux "$package" -n kyorux "${auth[@]}" > "$rendered/package.yaml"
 for source in gateway package; do
   sed -E 's/^( +)(tls\.crt|tls\.key|caBundle): .*/\1\2: REDACTED/' \

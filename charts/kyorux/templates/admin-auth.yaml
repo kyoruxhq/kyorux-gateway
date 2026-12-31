@@ -8,6 +8,14 @@
     {{- range $key, $value := .Values.customEnv }}
       {{- $_ := set $env (upper $key) $value }}
     {{- end }}
+    {{- $gatewayToken := $env.KONG_KYORUX_ADMIN_AUTH_TOKEN }}
+    {{- $plain := $gatewayToken }}
+    {{- if kindIs "map" $gatewayToken }}
+      {{- $plain = $gatewayToken.value }}
+    {{- end }}
+    {{- if and (ne $plain nil) (lt (len (trim (toString $plain))) 32) }}
+      {{- fail "kyorux_admin_auth_token must be at least 32 characters long" }}
+    {{- end }}
     {{- $auth := toString $env.KONG_KYORUX_ADMIN_AUTH }}
     {{- $exposure := toString $env.KONG_KYORUX_ADMIN_EXPOSURE }}
     {{- if and (has $auth (list "off" "false")) (eq $exposure "warn") $.Values.adminAuth.allowInsecure }}
@@ -16,7 +24,6 @@
       {{- if or (not (has $auth (list "on" "true"))) (not (has $exposure (list "warn" "error"))) }}
         {{- fail "Admin API requires kyorux_admin_auth=on (kyorux_admin_exposure defaults to error). To opt out, explicitly set adminAuth.allowInsecure=true, kyorux_admin_auth=off and kyorux_admin_exposure=warn" }}
       {{- end }}
-      {{- $gatewayToken := $env.KONG_KYORUX_ADMIN_AUTH_TOKEN }}
       {{- $gatewayRef := dict }}
       {{- if kindIs "map" $gatewayToken }}
         {{- $gatewayRef = dig "valueFrom" "secretKeyRef" (dict) $gatewayToken }}

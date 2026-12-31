@@ -1,0 +1,6 @@
+message: >
+  **jwt**: Reject conflicting tokens in repeated cookies, headers and query
+  arguments, including those past the default limit of 100. This prevents
+  upstreams from trusting a token the gateway did not verify.
+type: bugfix
+scope: Plugin

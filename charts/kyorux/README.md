@@ -1,9 +1,72 @@
 # Kyorux Helm chart
 
-The chart installs Kyorux API Gateway and Kong Ingress Controller. It uses
+By default, the chart installs Kyorux API Gateway and Kong Ingress Controller (KIC). It uses
 a [vendored copy](charts/ingress/NOTICE.md) of Kong's ingress chart 0.24.0,
 including its nested dependencies, and requires Kubernetes 1.27 or later.
 KyUI is optional.
+
+## Standalone gateway
+
+Available from chart **1.0.5**. For 1.0.4, follow
+[Without cluster-admin permissions](../../docs/guides/kubernetes.md#without-cluster-admin-permissions).
+
+Set `ingress.enabled=false` to install only namespaced resources. Helm skips
+the entire ingress dependency, including CRDs and cluster lookups. You do
+not need `--skip-crds`, a controller or its values file. KyUI requires KIC.
+Use a separate release when changing modes. The Deployment selectors differ.
+
+### DB-less
+
+Use an existing namespace. Store a random Admin API token of at least 32
+characters in a file without a trailing newline. Helm cannot check the
+contents of a Secret. A shorter token prevents the gateway from starting.
+
+```sh
+kubectl -n my-namespace create secret generic kyorux-admin-token --from-file=token=/path/to/token
+```
+
+With the `kyorux-config` ConfigMap from the guide, install with two settings.
+The ConfigMap must contain the key `kong.yml`.
+
+```sh
+helm install kyorux oci://ghcr.io/kyoruxhq/charts/kyorux -n my-namespace \
+  --version 1.0.5 --set ingress.enabled=false --set standalone.configMap=kyorux-config
+```
+
+Restart the Deployment after editing the external ConfigMap or Secret.
+To supply inline configuration instead, replace the ConfigMap setting with
+`--set-file standalone.declarativeConfig=kong.yml`. Helm stores the contents
+in the release and a ConfigMap. Keep secrets out of the file. Changes roll
+the Pods on upgrade. Omit both settings for a sample `/hello` route.
+
+The `kyorux-proxy` Service exposes ports 80 and 443. The Admin API listens
+on TLS loopback only. Use `kubectl -n my-namespace port-forward deploy/kyorux-gateway 8444:8444`
+and send the token in `Kong-Admin-Token`. Audit logs go to stdout. Restrict
+access to the status listener on Pod port 8100 to probe traffic.
+
+### PostgreSQL
+
+Use the same Admin Secret. Provide an external database and a Secret with
+its password. The default database and user are both `kong`. TLS and
+certificate verification are on by default.
+
+```sh
+kubectl -n my-namespace create secret generic kyorux-postgres --from-file=password=/path/to/password
+helm install kyorux oci://ghcr.io/kyoruxhq/charts/kyorux -n my-namespace \
+  --version 1.0.5 --set ingress.enabled=false --set standalone.database=postgres \
+  --set standalone.postgresql.host=db.example.com --set standalone.postgresql.migrations=bootstrap
+```
+
+Use `bootstrap` only for an empty database. Omit it for an initialized
+schema. Before an upgrade, back up the database. Request `up` before the
+rollout. Once all old nodes have stopped, request `finish` in a separate
+`helm upgrade --wait` with the same image and database settings. Migration
+Jobs receive only database credentials. Standalone uses the [PostgreSQL
+probes](#postgresql-gateway-probes) automatically.
+
+Both modes use the chart's `appVersion` for the image tag. Use
+`standalone.image.tag` for a different build and `standalone.image.pullSecrets`
+for private pulls.
 
 ## Gateway and ingress controller
 
@@ -127,7 +190,7 @@ overlay clears it. The rendered liveness probe should contain only the
 
 Create a dedicated read/write token using
 `kong kyorux admin-token --name kic --role rw`. Run the command in a private terminal. Create the release namespace
-and store the plaintext token (without a trailing newline) in Secret
+and store the token (at least 32 characters, no trailing newline) in Secret
 `kyorux-kic-token`, key `token`. For example, with the token in a private file:
 
 ```sh
@@ -309,6 +372,25 @@ names and selectors when you carry over the same naming values.
 
 | Key | Default | Description |
 | --- | --- | --- |
+| `ingress.enabled` | `true` | Set to `false` for standalone. All other `ingress.*` settings apply only to KIC mode. |
+| `standalone.image.repository` | `ghcr.io/kyoruxhq/kyorux-gateway` | Gateway and migration image. |
+| `standalone.image.tag`, `standalone.image.pullSecrets` | Chart `appVersion`, `[]` | Tag override and registry Secret names. |
+| `standalone.replicas` | `1` | Fixed replica count when HPA is disabled. |
+| `standalone.proxy.type` | `ClusterIP` | Also accepts `NodePort` or `LoadBalancer`. |
+| `standalone.admin.existingSecret` | `kyorux-admin-token` | Required Secret with key `token`. |
+| `standalone.admin.tokens` | Empty | Comma-separated `name:role:sha256` lines for named clients. |
+| `standalone.database` | `"off"` | Set to `postgres` for an external database. |
+| `standalone.configMap` | Empty | Existing ConfigMap with key `kong.yml`. Takes precedence over inline config. |
+| `standalone.declarativeConfig` | Local `/hello` route | DB-less `kong.yml` file contents. |
+| `standalone.postgresql.host`, `.port` | Empty, `5432` | Host required in PostgreSQL mode. |
+| `standalone.postgresql.database`, `.user` | `kong`, `kong` | Database name and role. |
+| `standalone.postgresql.existingSecret` | `kyorux-postgres` | Required PostgreSQL Secret with key `password`. |
+| `standalone.postgresql.ssl` | `true` | Enable PostgreSQL TLS and certificate verification with system trust. |
+| `standalone.postgresql.migrations` | Empty | Optional Job phase, one of `bootstrap`, `up`, `finish`. |
+| `standalone.resources` | Requests 250m CPU and 256Mi, limit 1Gi memory | Resources per container. |
+| `standalone.pdb.enabled`, `.maxUnavailable` | `false`, `1` | Voluntary disruption budget. Use multiple replicas for availability. |
+| `standalone.hpa.enabled`, `.minReplicas`, `.maxReplicas` | `false`, `2`, `5` | CPU autoscaling requires resource metrics and a CPU request. |
+| `standalone.hpa.targetCPUUtilizationPercentage` | `80` | Target percentage of requested CPU. |
 | `ingress.*` | Kong ingress 0.24.0 values | Pass Kong values here. For example, `ingress.gateway.proxy` and `ingress.controller.ingressController`. |
 | `ingress.gateway.image.repository` | `ghcr.io/kyoruxhq/kyorux-gateway` | Gateway image. |
 | `ingress.gateway.image.tag` | Chart `appVersion` | Gateway image tag. |

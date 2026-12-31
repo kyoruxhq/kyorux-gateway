@@ -546,7 +546,9 @@ do
     local headers
     if ctx then
       if not ctx.cached_request_headers then
-        ctx.cached_request_headers = ngx.req.get_headers()
+        -- Kyorux: read every header. Past the default limit of 100, the
+        -- router missed Host and answered 404.
+        ctx.cached_request_headers = ngx.req.get_headers(0)
       end
 
       headers = ctx.cached_request_headers
@@ -557,7 +559,7 @@ do
         return value
       end
 
-      headers = ngx.req.get_headers()
+      headers = ngx.req.get_headers(0)
     end
 
     local value = headers[name]

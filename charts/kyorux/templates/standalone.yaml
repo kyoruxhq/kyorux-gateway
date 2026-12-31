@@ -1,0 +1,159 @@
+{{- if not .Values.ingress.enabled }}
+{{- $gateway := .Values.standalone }}
+{{- $name := printf "%s-gateway" .Release.Name }}
+{{- $postgres := eq $gateway.database "postgres" }}
+{{- $inline := not (or $postgres $gateway.configMap) }}
+{{- if $inline }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  kong.yml: |-
+    {{- required "standalone.declarativeConfig is required in DB-less mode" $gateway.declarativeConfig | nindent 4 }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-proxy
+spec:
+  type: {{ $gateway.proxy.type }}
+  selector: {{ include "kyorux.gateway.labels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+    - name: https
+      port: 443
+      targetPort: https
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  {{- if not $gateway.hpa.enabled }}
+  replicas: {{ $gateway.replicas }}
+  {{- end }}
+  selector:
+    matchLabels: {{ include "kyorux.gateway.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{ include "kyorux.gateway.labels" . | nindent 8 }}
+      {{- if $inline }}
+      annotations:
+        checksum/config: {{ $gateway.declarativeConfig | sha256sum }}
+      {{- end }}
+    spec:
+      {{- include "kyorux.gateway.pod" $gateway | nindent 6 }}
+      containers:
+        - name: proxy
+          {{- include "kyorux.gateway.container" . | nindent 10 }}
+          ports:
+            - name: http
+              containerPort: 8000
+            - name: https
+              containerPort: 8443
+            - name: status
+              containerPort: 8100
+          env:
+            - name: KONG_NGINX_MAIN_WORKER_PROCESSES
+              value: "2"
+            - name: KONG_STATUS_LISTEN
+              value: "0.0.0.0:8100"
+            - name: KONG_ADMIN_LISTEN
+              value: "127.0.0.1:8444 ssl"
+            - name: KONG_KYORUX_ADMIN_AUTH
+              value: "on"
+            - name: KONG_KYORUX_ADMIN_EXPOSURE
+              value: "error"
+            - name: KONG_KYORUX_ADMIN_AUDIT_LOG
+              value: /dev/stdout
+            - name: KONG_KYORUX_ADMIN_AUTH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $gateway.admin.existingSecret | quote }}
+                  key: token
+            {{- with $gateway.admin.tokens }}
+            {{- range splitList "," . }}
+              {{- if not (regexMatch "^[a-z0-9][a-z0-9._-]{0,62}:(ro|rw):[0-9a-fA-F]{64}$" (trim .)) }}
+                {{- fail "standalone.admin.tokens requires name:role:sha256 entries with 64 hex digits" }}
+              {{- end }}
+            {{- end }}
+            - name: KONG_KYORUX_ADMIN_AUTH_TOKENS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if $postgres }}
+            {{- include "kyorux.gateway.postgresEnv" $gateway.postgresql | nindent 12 }}
+            - name: KONG_KYORUX_READINESS_PG_TIMEOUT
+              value: "4000"
+            {{- else }}
+            - name: KONG_DATABASE
+              value: "off"
+            - name: KONG_DECLARATIVE_CONFIG
+              value: /etc/kyorux/kong.yml
+          volumeMounts:
+            - name: declarative
+              mountPath: /etc/kyorux
+              readOnly: true
+            {{- end }}
+          startupProbe:
+            tcpSocket:
+              port: status
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            exec:
+              command: [kong-health]
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /status/ready
+              port: status
+            timeoutSeconds: 5
+      {{- if not $postgres }}
+      volumes:
+        - name: declarative
+          configMap:
+            name: {{ default $name $gateway.configMap | quote }}
+            items:
+              - key: kong.yml
+                path: kong.yml
+      {{- end }}
+{{- if $gateway.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+spec:
+  maxUnavailable: {{ $gateway.pdb.maxUnavailable }}
+  selector:
+    matchLabels: {{ include "kyorux.gateway.labels" . | nindent 6 }}
+{{- end }}
+{{- if $gateway.hpa.enabled }}
+{{- if gt (int $gateway.hpa.minReplicas) (int $gateway.hpa.maxReplicas) }}
+  {{- fail "standalone.hpa.minReplicas must not exceed maxReplicas" }}
+{{- end }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $name }}
+  minReplicas: {{ $gateway.hpa.minReplicas }}
+  maxReplicas: {{ $gateway.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $gateway.hpa.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- end }}
