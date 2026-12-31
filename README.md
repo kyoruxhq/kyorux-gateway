@@ -48,7 +48,7 @@ Both read your Kong Gateway OSS 3.x configuration and share one image name.
 | --- | --- | --- |
 | Use it for | **Production** | Staging and tests |
 | Engine | Lua on nginx, like Kong OSS | Rust on Pingora |
-| Image | `ghcr.io/kyoruxhq/kyorux-gateway:1.0.4` | `ghcr.io/kyoruxhq/kyorux-gateway:2.0.0-beta.6` |
+| Image | `ghcr.io/kyoruxhq/kyorux-gateway:1.0.5` | `ghcr.io/kyoruxhq/kyorux-gateway:2.0.0-beta.6` |
 | Source | This repository | [kyoruxhq/kyorux](https://github.com/kyoruxhq/kyorux) |
 | Your Lua plugins | Yes | Through a Lua sidecar, or ported |
 | Custom nginx template | Yes | No |
@@ -106,7 +106,7 @@ docker run -d --name kyorux \
   -e KONG_DECLARATIVE_CONFIG=/kong/kong.yml \
   -v "$PWD/kong.yml:/kong/kong.yml:ro" \
   -p 8000:8000 \
-  ghcr.io/kyoruxhq/kyorux-gateway:1.0.4
+  ghcr.io/kyoruxhq/kyorux-gateway:1.0.5
 
 curl -i http://localhost:8000/httpbin/get
 ```
@@ -125,7 +125,7 @@ SPDX SBOM. Release images are signed with keyless cosign from the public
 repository and recorded in a public transparency log. Verify one with:
 
 ```bash
-cosign verify ghcr.io/kyoruxhq/kyorux-gateway:1.0.4 \
+cosign verify ghcr.io/kyoruxhq/kyorux-gateway:1.0.5 \
   --certificate-identity 'https://github.com/kyoruxhq/kyorux-gateway/.github/workflows/sign-release.yml@refs/heads/main' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
