@@ -470,6 +470,29 @@ for _, strategy in helpers.each_strategy() do
         assert.same({ message = "Multiple tokens provided" }, body)
         assert.equal('Bearer error="invalid_token"', res.headers["WWW-Authenticate"])
       end)
+
+      -- Kyorux: a bare argument is a flag, even when it follows the query limit.
+      it("preserves the error for a bare jwt argument", function()
+        local res = assert(proxy_client:send {
+          method = "GET",
+          path = "/request?" .. string.rep("a=1&", 100) .. "jwt",
+          headers = { Host = "jwt1.test" },
+        })
+        local body = cjson.decode(assert.res_status(401, res))
+        assert.same({ message = "Unrecognizable token" }, body)
+      end)
+
+      it("rejects a second JWT past the query argument limit", function()
+        PAYLOAD.iss = jwt_secret.key
+        local jwt = jwt_encoder.encode(PAYLOAD, jwt_secret.secret)
+        local res = assert(proxy_client:send {
+          method = "GET",
+          path = "/request?jwt=" .. jwt .. string.rep("&a=1", 100) .. "&jwt=other",
+          headers = { Host = "jwt1.test" },
+        })
+        local body = cjson.decode(assert.res_status(401, res))
+        assert.same({ message = "Multiple tokens provided" }, body)
+      end)
     end)
 
     describe("HS256", function()
@@ -606,6 +629,35 @@ for _, strategy in helpers.each_strategy() do
         })
         assert.res_status(200, res)
       end)
+      -- Kyorux: check every cookie, including names with different casing.
+      it("rejects conflicting cookies in one or more Cookie headers", function()
+        PAYLOAD.iss = jwt_secret.key
+        local cookie = "silly=" .. jwt_encoder.encode(PAYLOAD, jwt_secret.secret)
+        for _, value in ipairs({
+          { cookie, "silly=other" },
+          cookie .. "; silly=other",
+          cookie .. "; SiLlY = other",
+          "silly=; " .. cookie .. "; crumble=other",
+        }) do
+          local res = assert(proxy_client:send {
+            method = "GET",
+            path = "/request",
+            headers = { Host = "jwt9.test", Cookie = value },
+          })
+          local body = cjson.decode(assert.res_status(401, res))
+          assert.same({ message = "Multiple tokens provided" }, body)
+        end
+      end)
+      it("accepts identical cookies and ignores empty values", function()
+        PAYLOAD.iss = jwt_secret.key
+        local cookie = "silly=" .. jwt_encoder.encode(PAYLOAD, jwt_secret.secret)
+        local res = assert(proxy_client:send {
+          method = "GET",
+          path = "/request",
+          headers = { Host = "jwt9.test", Cookie = { "silly=; " .. cookie, cookie } },
+        })
+        assert.res_status(200, res)
+      end)
       it("returns 401 if the JWT found in the cookie does not match a credential", function()
         PAYLOAD.iss = "incorrect-issuer"
         local jwt = jwt_encoder.encode(PAYLOAD, jwt_secret.secret)
@@ -674,16 +726,39 @@ for _, strategy in helpers.each_strategy() do
         })
         assert.res_status(200, res)
       end)
-      it("finds the JWT in the first header occurrence of a duplicated custom authorization header", function()
+      -- Kyorux: nginx rejects repeated Authorization headers before access.
+      it("rejects conflicting custom headers even past the header limit", function()
         PAYLOAD.iss = jwt_secret.key
         local jwt = jwt_encoder.encode(PAYLOAD, jwt_secret.secret)
+        local bearer = "Bearer " .. jwt
+        local many = {}
+        for i = 1, 100 do
+          many[i] = "Basic other"
+        end
+        many[101] = bearer
+        for _, values in ipairs({
+          { bearer, "Bearer other-token" },
+          { bearer, "BEARER other-token" },
+          { "Basic other", bearer },
+          { bearer, jwt },
+          many,
+        }) do
+          local res = assert(proxy_client:send {
+            method = "GET",
+            path = "/request",
+            headers = { Host = "jwt12.test", CustomAuthorization = values },
+          })
+          local body = cjson.decode(assert.res_status(401, res))
+          assert.same({ message = "Multiple tokens provided" }, body)
+        end
+      end)
+      it("accepts identical custom headers", function()
+        PAYLOAD.iss = jwt_secret.key
+        local bearer = "Bearer " .. jwt_encoder.encode(PAYLOAD, jwt_secret.secret)
         local res = assert(proxy_client:send {
-          method  = "GET",
-          path    = "/request",
-          headers = {
-            ["Host"] = "jwt12.test",
-            ["CustomAuthorization"] = {"Bearer " .. jwt, "Bearer other-token"}
-          }
+          method = "GET",
+          path = "/request",
+          headers = { Host = "jwt12.test", CustomAuthorization = { bearer, bearer } },
         })
         assert.res_status(200, res)
       end)

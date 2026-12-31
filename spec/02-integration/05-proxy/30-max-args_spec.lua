@@ -181,6 +181,12 @@ for _, strategy in helpers.each_strategy() do
           paths = { "/proxy" }
         })
 
+        bp.routes:insert({
+          service = service,
+          hosts = { "late.test" },
+          paths = { "/late-host" },
+        })
+
         local route = bp.routes:insert({
           paths = { "/max-args" }
         })
@@ -248,7 +254,18 @@ for _, strategy in helpers.each_strategy() do
         local res = client:post("/proxy", params)
         assert.response(res).has.status(200)
         local body = assert.response(res).has.jsonbody()
-        validate_proxy(params, body, true)
+        -- Kyorux: the router and the proxy read every header
+        validate_proxy(params, body, false)
+      end)
+
+      -- Kyorux: a raw request, because the HTTP client does not keep the order
+      it("matches a Host header that comes after " .. n .. " others", function()
+        local sock = ngx.socket.tcp()
+        assert(sock:connect(helpers.get_proxy_ip(false), helpers.get_proxy_port(false)))
+        assert(sock:send("GET /late-host HTTP/1.1\r\n" .. ("X-Fill: v\r\n"):rep(n + 1) ..
+                         "Host: late.test\r\nConnection: close\r\n\r\n"))
+        assert.matches("^HTTP/1%.1 200", assert(sock:receive("*l")))
+        sock:close()
       end)
     end)
   end

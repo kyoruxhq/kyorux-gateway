@@ -1,4 +1,53 @@
+standalone:
+  image:
+    repository: ghcr.io/kyoruxhq/kyorux-gateway
+    tag: "" # Defaults to Chart.appVersion.
+    pullSecrets: []
+  replicas: 1
+  proxy:
+    type: ClusterIP
+  admin:
+    existingSecret: kyorux-admin-token # key: token, at least 32 characters
+    tokens: "" # Comma-separated name:role:sha256 entries.
+  database: "off"
+  configMap: "" # Existing ConfigMap with key kong.yml. Overrides declarativeConfig.
+  # An empty configuration fails /status/ready. Replace with --set-file.
+  declarativeConfig: |
+    _format_version: "3.0"
+    routes:
+      - name: hello
+        paths: ["/hello"]
+        plugins:
+          - name: request-termination
+            config:
+              status_code: 200
+              message: Hello from Kyorux
+  postgresql:
+    host: ""
+    port: 5432
+    database: kong
+    user: kong
+    existingSecret: kyorux-postgres # key: password
+    ssl: true
+    migrations: "" # bootstrap, up or finish, one phase per operation.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  pdb:
+    enabled: false
+    maxUnavailable: 1
+  hpa:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 80
+
 ingress:
+  # Set false for standalone. This disables the entire Kong ingress dependency.
+  enabled: true
   # Set both flags at this level so Helm disables the nested dependency.
   controller:
     postgresql:
@@ -9,7 +58,7 @@ ingress:
     image:
       repository: ghcr.io/kyoruxhq/kyorux-gateway
       # Keep in sync with appVersion. Kong ingress 0.24.0 uses a literal tag.
-      tag: "1.0.4"
+      tag: "1.0.5"
       effectiveSemver: "3.9.4"
     admin:
       type: ClusterIP

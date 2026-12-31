@@ -2,6 +2,7 @@ local identity_headers = require "kong.tools.identity_headers"
 local constants = require "kong.constants"
 local jwt_decoder = require "kong.plugins.jwt.jwt_parser"
 local kong_meta = require "kong.meta"
+local concat = require "kong.tools.table".concat
 
 
 local fmt = string.format
@@ -11,13 +12,19 @@ local error = error
 local ipairs = ipairs
 local pairs = pairs
 local tostring = tostring
-local re_gmatch = ngx.re.gmatch
+local re_match = ngx.re.match
 
 
 local JwtHandler = {
   VERSION = kong_meta.version,
   PRIORITY = 1450,
 }
+
+
+-- Kyorux: a bare query argument is true, distinct from any string.
+local function as_list(value)
+  return type(value) == "table" and value or { value }
+end
 
 
 --- Retrieve a JWT in a request.
@@ -28,53 +35,65 @@ local JwtHandler = {
 -- @return err
 local function retrieve_tokens(conf)
   local token_set = {}
-  local args = kong.request.get_query()
-  for _, v in ipairs(conf.uri_param_names) do
-    local token = args[v] -- can be a table
-    if token then
-      if type(token) == "table" then
-        for _, t in ipairs(token) do
-          if t ~= "" then
-            token_set[t] = true
-          end
+  -- Kyorux: check every occurrence, including those past the PDK limits.
+  local args, args_err = kong.request.get_query()
+  if args_err == "truncated" then
+    args = ngx.req.get_uri_args(0)
+  end
+  for _, name in ipairs(conf.uri_param_names) do
+    if args[name] then
+      for _, token in ipairs(as_list(args[name])) do
+        if token ~= "" then
+          token_set[token] = true
         end
-
-      elseif token ~= "" then
-        token_set[token] = true
       end
     end
   end
 
-  local var = ngx.var
-  for _, v in ipairs(conf.cookie_names) do
-    local cookie = var["cookie_" .. v]
-    if cookie and cookie ~= "" then
-      token_set[cookie] = true
+  -- Kyorux: nginx joins Cookie headers with "; " and matches names ignoring case.
+  local cookie = #conf.cookie_names > 0 and ngx.var.http_cookie
+  if cookie then
+    local names = {}
+    for _, name in ipairs(conf.cookie_names) do
+      names[name:lower()] = true
+    end
+    for pair in cookie:gmatch("[^;]+") do
+      local name, value = pair:match("^ *([^= ]+) *= *(.*)$")
+      if name and names[name:lower()] and value ~= "" then
+        token_set[value] = true
+      end
     end
   end
 
-  local request_headers = kong.request.get_headers()
-  for _, v in ipairs(conf.header_names) do
-    local token_header = request_headers[v]
-    if token_header then
-      if type(token_header) == "table" then
-        token_header = token_header[1]
+  local headers, headers_err = kong.request.get_headers()
+  if headers_err == "truncated" then
+    headers = ngx.req.get_headers(0)
+  end
+  for _, name in ipairs(conf.header_names) do
+    local values = headers[name:lower()]
+    if values then
+      values = as_list(values)
+      -- Kyorux: an exact match can hide the PDK's dashed alias.
+      if name:find("_", 1, true) and rawget(headers, name:lower()) then
+        local alias = headers[name:gsub("_", "-")]
+        if alias then
+          values = concat(values, as_list(alias))
+        end
       end
-      local iterator, iter_err = re_gmatch(token_header, "\\s*[Bb]earer\\s+(.+)", "jo")
-      if not iterator then
-        kong.log.err(iter_err)
-        break
-      end
-
-      local m, err = iterator()
-      if err then
-        kong.log.err(err)
-        break
-      end
-
-      if m and #m > 0 then
-        if m[1] ~= "" then
+      for _, value in ipairs(values) do
+        local m, err = re_match(value, "\\s*[Bb]earer\\s+(.+)", "jo")
+        if err then
+          return nil, err
+        end
+        if m then
+          -- Kyorux: the upstream may use another occurrence with any scheme.
+          for _, other in ipairs(values) do
+            if other ~= value then
+              return values
+            end
+          end
           token_set[m[1]] = true
+          break
         end
       end
     end

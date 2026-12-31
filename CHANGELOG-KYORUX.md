@@ -5,6 +5,33 @@ Kyorux changes relative to Kong Gateway 3.9.4. Kong's changelog is in
 
 ## Unreleased
 
+## 1.0.5 - 2026-12-31
+
+- **Security:** update PCRE2 from 10.49 to 10.50, which fixes twelve advisories.
+  Two are high severity: out-of-bounds writes in JIT matching
+  (GHSA-46fg-xrp3-pq67 and GHSA-xp6h-2mfg-88g9). They need a crafted regular
+  expression, not a crafted request, so they matter when people you do not
+  fully trust can write routes or plugin settings, for example Ingress and
+  KongPlugin resources in a shared cluster.
+- **Security:** `jwt` now checks every configured cookie, header and query
+  argument, including those past the default limit of 100. Conflicting
+  tokens trigger 401 `Multiple tokens provided`. Previously, an upstream
+  could use a different token from the one the gateway verified.
+  [Kong/kong#15133](https://github.com/Kong/kong/issues/15133)
+- Routes that match by host now work when the `Host` header comes after more
+  than 100 other headers (`lua_max_req_headers`). The router did not see it and
+  answered 404. The same applies to the forwarded headers that the proxy reads.
+- A target added to an upstream with health checks is no longer reported
+  `UNHEALTHY`, and left out of the balancer, without any failure. With several
+  workers, editing an upstream's health checks and then adding targets could
+  leave a target stuck unhealthy on every worker until it was removed (issue
+  #317). Failures reported by passive or active checks still mark targets
+  unhealthy, also across balancer rebuilds.
+- The [Helm chart](charts/kyorux/README.md#standalone-gateway) can now run
+  a standalone gateway with namespace permissions alone. Use a DB-less
+  ConfigMap or external PostgreSQL and an Admin token Secret. Existing
+  installs keep Kong Ingress Controller by default.
+
 ## 1.0.4 - 2026-12-28
 
 - **Security:** backport fixes to bundled OpenSSL 3.5.10 for excessive CPU use

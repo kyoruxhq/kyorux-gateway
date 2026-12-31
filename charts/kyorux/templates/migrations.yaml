@@ -1,0 +1,29 @@
+{{- if not .Values.ingress.enabled }}
+{{- $gateway := .Values.standalone }}
+{{- $phase := $gateway.postgresql.migrations }}
+{{- if $phase }}
+{{- if ne $gateway.database "postgres" }}
+  {{- fail "standalone.postgresql.migrations requires standalone.database=postgres" }}
+{{- end }}
+{{- $hooks := dict "bootstrap" "pre-install" "up" "pre-upgrade" "finish" "post-upgrade" }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-migrate
+  annotations:
+    helm.sh/hook: {{ required "Invalid migration phase" (get $hooks $phase) | quote }}
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      {{- include "kyorux.gateway.pod" $gateway | nindent 6 }}
+      restartPolicy: Never
+      containers:
+        - name: migrations
+          {{- include "kyorux.gateway.container" . | nindent 10 }}
+          args: ["kong", "migrations", {{ $phase | quote }}]
+          env:
+            {{- include "kyorux.gateway.postgresEnv" $gateway.postgresql | nindent 12 }}
+{{- end }}
+{{- end }}

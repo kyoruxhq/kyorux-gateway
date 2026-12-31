@@ -139,7 +139,7 @@ cosign verify ghcr.io/kyoruxhq/kyorux-gateway:1.0.4 \
 | OpenSSL | 3.2.3 (unsupported branch) | **3.5.10 (3.5 LTS)** |
 | OpenResty / nginx | 1.25.3.2 / 1.25.3 with [two nginx security fixes in 3.9.5](https://github.com/Kong/kong/releases/tag/3.9.5) | 1.31.8.1 / 1.31.8 with both fixes and additional nginx patches |
 | Fixes from Kong `master` | None | **34 backported** (7 security) |
-| libexpat / PCRE2 | 2.6.4 / 10.44 | 2.11.0 / 10.49 |
+| libexpat / PCRE2 | 2.6.4 / 10.44 | 2.11.0 / 10.50 |
 | API keys in the database | Plaintext | **Optionally encrypted** (AES-256-SIV) |
 | Admin API authentication | None | **Tokens with roles + audit log** (opt-in) |
 | Read-only Admin API tokens | Not available | **Secrets redacted** (credentials, keys, secret settings) |

@@ -44,6 +44,43 @@ function healthcheckers_M.stop_healthchecker(balancer, delay)
 end
 
 
+-- Kyorux (issue #317): every worker rebuilds its checker on upstream and
+-- target changes, and all of them share the shm state of the same checker
+-- name. A target added to the shm by another worker after this checker
+-- loaded the list is missing from this worker's cache until its event
+-- arrives. If a rebuild marked it for purge in the meantime, add_target()
+-- re-adopts it and asks get_target_status(), which only reads the cache:
+-- the missing target was then stored as unhealthy for every worker. This
+-- override falls back to the shared state and records the target in the
+-- local cache. It relies on lua-resty-healthcheck 3.1.2 internals (state
+-- key format and encoding): recheck them when bumping the library.
+local SHM_STATE_NAMES = {
+  "healthy",
+  "unhealthy",
+  "mostly_healthy",
+  "mostly_unhealthy",
+}
+
+local function get_shared_target_status(hc, ip, port, hostname)
+  local status, err = hc.kyorux_get_cached_target_status(hc, ip, port, hostname)
+  if status ~= nil then
+    return status
+  end
+
+  local state = hc.shm:get(hc.TARGET_STATE .. ":" .. ip .. ":" .. port ..
+                           ":" .. (hostname or ip))
+  local state_name = SHM_STATE_NAMES[state]
+  if not state_name then
+    return nil, err
+  end
+
+  -- add it to this worker's cache only, as its own event would
+  hc:event_handler(hc.events[state_name], ip, port, hostname or ip)
+
+  return state_name == "healthy" or state_name == "mostly_healthy"
+end
+
+
 local function populate_healthchecker(hc, balancer, upstream)
   balancer:eachAddress(function(address, target)
     if address.weight > 0 then
@@ -283,6 +320,10 @@ function healthcheckers_M.create_healthchecker(balancer, upstream)
   if not healthchecker then
     return nil, err
   end
+
+  -- Kyorux (issue #317): see get_shared_target_status
+  healthchecker.kyorux_get_cached_target_status = healthchecker.get_target_status
+  healthchecker.get_target_status = get_shared_target_status
 
   populate_healthchecker(healthchecker, balancer, upstream)
 
